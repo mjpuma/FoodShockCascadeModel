@@ -87,11 +87,22 @@ if (any(file.exists(targets)) && !opt$overwrite) {
     )
 }
 
+# Shared, versioned FAOSTAT snapshot; legacy paths remain available when unset.
+faostat_root <- Sys.getenv("FAOSTAT_DATA_DIR", unset = "")
+faostat_snapshot <- Sys.getenv("FAOSTAT_SNAPSHOT", unset = "2026-11-19")
+faostat_path <- function(filename) {
+    if (!nzchar(faostat_root)) return(character(0))
+    p <- file.path(path.expand(faostat_root), "raw", faostat_snapshot, filename)
+    if (!file.exists(p)) stop("Configured FAOSTAT snapshot file missing: ", p)
+    p
+}
 prod_candidates <- c(
+    faostat_path("Production_Crops_Livestock_E_All_Data_(Normalized).csv"),
     "inputs/Production_Crops_Livestock_E_All_Data_(Normalized).csv",
     "inputs/Production_Crops_E_All_Data_(Normalized).csv"
 )
 trade_candidates <- c(
+    faostat_path("Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv"),
     "inputs/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv",
     "inputs/Trade_DetailedTradeMatrix_E_All_Data_Normalized.csv"
 )
