@@ -19,6 +19,7 @@ Refresh 2022-2024 later by passing the new FAOSTAT files:
 from __future__ import annotations
 
 import argparse
+import os
 import zipfile
 from pathlib import Path
 
@@ -170,10 +171,17 @@ SUCCESSOR_NOTES = {
 }
 
 
+def faostat_default(filename, legacy):
+    root = os.environ.get("FAOSTAT_DATA_DIR")
+    if not root:
+        return legacy
+    return Path(root).expanduser() / "raw" / os.environ.get("FAOSTAT_SNAPSHOT", "2026-11-19") / filename
+
+
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--production", type=Path, default=ROOT / "inputs/Production_Crops_Livestock_E_All_Data_(Normalized).csv")
-    p.add_argument("--trade", type=Path, default=Path("/Users/mjp38/GitHub/FoodTradeNetwork/inputs/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv"))
+    p.add_argument("--production", type=Path, default=faostat_default("Production_Crops_Livestock_E_All_Data_(Normalized).csv", ROOT / "inputs/Production_Crops_Livestock_E_All_Data_(Normalized).csv"))
+    p.add_argument("--trade", type=Path, default=faostat_default("Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv", ROOT.parent / "FoodTradeNetwork/inputs/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv"))
     p.add_argument("--psd", type=Path, default=Path("/Users/mjp38/GitHub/sheaf-model/data/usda_psd/psd_alldata.csv"))
     p.add_argument("--country-table", type=Path, default=Path("/Users/mjp38/GitHub/sheaf-model/data/faostat_network/country_conversion_table.csv"))
     p.add_argument("--fsc-countries", type=Path, default=ROOT / "ancillary/country_list195_2012to2016.csv")
