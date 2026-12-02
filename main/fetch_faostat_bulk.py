@@ -23,6 +23,7 @@ Nothing in sheaf-model or AgRichter2025 is written.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import zipfile
 from pathlib import Path
@@ -56,7 +57,8 @@ DATASETS = (
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--min-year", type=int, default=2024)
-    p.add_argument("--cache", type=Path, default=CACHE)
+    p.add_argument("--cache", type=Path, default=None)
+    p.add_argument("--snapshot", help="New dated snapshot directory under FAOSTAT_DATA_DIR/raw; required in shared mode.")
     p.add_argument("--force", action="store_true", help="Download again even if the cache ZIP exists.")
     return p.parse_args()
 
@@ -149,8 +151,39 @@ def install_dataset(spec, cache, min_year, force):
 
 def main():
     args = parse_args()
-    for spec in DATASETS:
-        install_dataset(spec, args.cache, args.min_year, args.force)
+    root = os.environ.get("FAOSTAT_DATA_DIR")
+    if root:
+        if not args.snapshot:
+            raise SystemExit("Shared mode requires --snapshot YYYY-MM-DD (new directory); existing snapshots are never overwritten.")
+        from datetime import date
+        try:
+            if date.fromisoformat(args.snapshot).isoformat() != args.snapshot:
+                raise ValueError()
+        except ValueError:
+            raise SystemExit("--snapshot must be YYYY-MM-DD")
+        if args.cache or args.force:
+            raise SystemExit("--cache and --force are disabled in shared mode")
+        dest = Path(root).expanduser() / "raw" / args.snapshot
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.mkdir(exist_ok=False)
+        for spec in DATASETS:
+            install_dataset(dict(spec, dest=dest / spec["dest"].name), dest, args.min_year, False)
+        import hashlib
+        manifest = dest / "SHA256SUMS.txt"
+        with manifest.open("x", encoding="utf-8") as out:
+            for file in sorted(dest.iterdir()):
+                if file == manifest or not file.is_file():
+                    continue
+                digest = hashlib.sha256()
+                with file.open("rb") as handle:
+                    for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
+                        digest.update(chunk)
+                out.write(f"{digest.hexdigest()}  {file.name}\\n".replace("\\n", "\n"))
+    else:
+        if args.snapshot:
+            raise SystemExit("--snapshot requires FAOSTAT_DATA_DIR")
+        for spec in DATASETS:
+            install_dataset(spec, args.cache or CACHE, args.min_year, args.force)
 
 
 if __name__ == "__main__":
