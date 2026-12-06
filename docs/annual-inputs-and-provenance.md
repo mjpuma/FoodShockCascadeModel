@@ -68,7 +68,7 @@ Start with [`ancillary/conversion_review.pending.csv`](../ancillary/conversion_r
 | `tonne_factor` | For a vetted row, the effective target-metric tons-per-source-metric ton multiplier; it must match the actual exporter and factor table. An excluded row uses zero or blank; a blocked row leaves this blank or records the existing unapproved factor. |
 | `reviewed_by`, `reviewed_on` | Review attribution and ISO date (`YYYY-MM-DD`); required for vetted or excluded rows. Use a project-approved attribution label. |
 
-A required primary production input cannot be excluded. The validator recomputes the multiplier from the declared operation and rate, with tolerance only for documented coefficient rounding. It also checks hard-coded coefficients where they govern the effective conversion. Changing a spreadsheet does not change a hard-coded model factor. The evidence review is still a scientific responsibility; the program checks that it is recorded and internally consistent.
+A required primary production input cannot be excluded. The validator recomputes the multiplier from the declared operation and rate, with tolerance only for documented coefficient rounding. In reviewed builds the supplied factor table is the source of multipliers for both production and trade. The same reviewed paddy-to-milled factor applies to paddy in both streams; already-milled rice and PSD milled stocks do not receive it. Legacy builds keep the historical constants. Reviewed packages must list every FSC item, including blocked and explicitly excluded items. Omitting an item from both input tables is not an exclusion. The program checks the review's consistency, not the scientific adequacy of its evidence.
 
 The legacy FSC lookup multiplies bread metric tons by 0.90. The [bread-factor audit](https://github.com/mjpuma/FoodNutritionDB/blob/e8f280ff2a63d6f6fe4653d181010e41c5c3bd47/docs/benchmarks/wheat-extraction/bread-factor-audit.md) found an older 0.9085 bread-per-wheat yield used by the virtual-water code **as a divisor**. A mass-direction mix-up is plausible, not proven. Do not approve either the old multiplier or its proposed replacement by inference alone. Review the exact FAOSTAT product coverage, process basis, and treatment of co-products before using an approved value. Do not omit bread from a wheat network just to get a build to pass; document and justify any change in scope.
 
@@ -93,9 +93,9 @@ python3 main/export_inputs.py \
 
 The paths above are placeholders, not bundled or approved input files. Do not fill in a `vetted` label to bypass a failed build. If an item has no acceptable evidence, keep that row blocked and resolve it before relying on the affected model run. Older builds without a review are legacy. Existing tracked network files are not promoted to verified by adding a manifest after the fact.
 
-Use a new or empty `--out` directory; the `--zip` path must be outside it. A verified export requires FAOSTAT production and bilateral export coverage, plus at least one reported beginning-stock observation, for all four exporter crops and every requested year. Use `--year-start` and `--year-end` for a narrower available period, and check the baseline options when using a mean-network comparison. Beginning-stock reports may still be missing and flagged. A verified run separately enforces its explicit stock-data policy. Disclose any coverage limitation.
+Use a new or empty `--out` directory; the `--zip` path must be new and outside it. A verified export requires FAOSTAT production and bilateral export coverage, plus at least one reported beginning-stock observation, for all four exporter crops and every requested year. Use `--year-start` and `--year-end` for a narrower available period, and check the baseline options when using a mean-network comparison. Beginning-stock reports may still be missing and flagged. A verified run separately enforces its explicit stock-data policy. Disclose any coverage limitation.
 
-Keep `inputs_manifest.json` at the package root beside `annual_networks_2002_2024/`. The directory name is stable even for narrower period selections, but each CSV filename suffix uses the actual requested years. The verified runner reads these from the manifest's `scope`; it does not infer the period from the directory name. Schema version 1 records `status`, `units`, source basenames and SHA-256 digests, review rows and hash, effective conversions, observed item counts, and a relative-path-to-SHA-256 map for the annual CSVs. The verified runner compares files against that map. Editing a required CSV or mixing files from incompatible packages fails the check. Hash validation identifies bytes; it is not an independent scientific approval or a signature.
+Keep `inputs_manifest.json` at the package root beside `annual_networks_2002_2024/`. The directory name is stable even for narrower period selections, but each CSV filename suffix uses the actual requested years. The verified runner reads these from the manifest's `scope`; it does not infer the period from the directory name. Schema version 1 records `status`, `units`, source basenames and SHA-256 digests, review rows and hash, effective conversions, observed item counts, and a relative-path-to-SHA-256 map for the annual CSVs and the balance check report. The verified runner compares files against that map. Editing a required CSV or mixing files from incompatible packages fails the check. Hash validation identifies bytes; it is not an independent scientific approval or a signature.
 
 ### Annual network tables
 
@@ -108,6 +108,20 @@ For each crop, the exporter writes separate production, reserves, and bilateral 
 | Bilateral trade | `trade_mt_net` by `year`, `exporter_iso3`, `importer_iso3` | Annual primary-equivalent or milled-equivalent trade after the configured hub netting. `trade_mt_reported` is the pre-netting diagnostic; it is not a second flow to add. |
 
 Hub netting in this exporter removes a share of exports at selected hubs; it does **not** trace the removed flow back to an upstream producing country. Publish which trade basis and netting settings were used.
+
+### Check baseline balances before running
+
+FSC calculates implied baseline domestic use for each country as **production + imports − exports**, on the model's selected commodity basis and using `trade_mt_net`. This residual is not a direct measure of consumption and does not include a beginning-stock draw. A residual below −1 metric ton blocks the reviewed export: `BASELINE_DEFICITS.csv` lists the affected crop, year, country, production, and reported and net trade totals. A failed build writes no verified manifest or archive. The annual runner separately checks every requested baseline before starting any scenario.
+
+To audit an existing export without rebuilding or modifying it:
+
+```bash
+python3 main/audit_baseline.py \
+  outputs/export_for_partners/annual_networks_2002_2024 \
+  /work/fsc/archived-baseline-deficits.csv
+```
+
+The command exits with status 1 if it finds deficits. It checks wheat, maize and milled rice by default; pass `--crops wheat maize rice_milled soybean` for all four. Pass the declared year range for a shortened package. A deficit is a reason to check the underlying item flows, production coverage, country matching, conversion basis and re-exports. A deficit appearing only after netting warrants examination of which incoming routes the netting removed. The audit does not clamp residuals or rescale flows. A gross extraction factor for a milling co-product (such as wheat germ) is not a grain allocation rule: combining gross equivalents for flour and germ can count the same input grain twice.
 
 ## 4. Author the shock workbook before running
 

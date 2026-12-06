@@ -73,6 +73,8 @@ class GovernedWorkflow(unittest.TestCase):
         self.d = Path(self.tmp.name)
         self.package = self.d / "package"
         self.annual = self.package / "annual_networks_2002_2024"
+        self.factors = self.d / "fixture_factors.csv"
+        shutil.copyfile(ROOT / "ancillary/mass_equivalent_factors.csv", self.factors)
         self.review = self.d / "fixture_review.csv"
         profile(self.review)
         self.production = self.d / "fixture_production.csv"
@@ -108,7 +110,7 @@ class GovernedWorkflow(unittest.TestCase):
             "--production", str(self.production), "--trade", str(self.trade),
             "--psd", str(self.psd), "--country-table", str(self.countries),
             "--fsc-countries", str(ROOT / "ancillary/country_list195_2012to2016.csv"),
-            "--factors", str(ROOT / "ancillary/mass_equivalent_factors.csv"),
+            "--factors", str(self.factors),
             "--conversion-review", str(self.review),
             "--out", str(self.package), "--zip", str(self.d / "fixture_package.zip"), *extra],
             pass_=pass_, contains=contains)
@@ -157,6 +159,74 @@ class GovernedWorkflow(unittest.TestCase):
         self.run_book(run)
         m = json.loads((run / "run_manifest.json").read_text())
         self.assertIn(hashlib.sha256(p.read_bytes()).hexdigest(), json.dumps(m))
+
+    def test_reviewed_rice_factor_is_used_for_paddy_only(self):
+        def edit(path, values):
+            with path.open(newline="") as src:
+                reader = csv.DictReader(src)
+                header = reader.fieldnames
+                rows = list(reader)
+            for row in rows:
+                if row["cropid"] == "27":
+                    row.update(values)
+            write_csv(path, header, ([row[k] for k in header] for row in rows))
+
+        edit(self.factors, {"tonne_factor": "0.70"})
+        edit(self.review, {"tonne_factor": "0.70", "source_rate": "0.70"})
+        with self.trade.open("a") as handle:
+            handle.write("231,33,27,Export Quantity,2020,t,1000\n")
+        self.build()
+        with (self.annual / "rice_milled_production_2002_2024_mt.csv").open() as handle:
+            row = next(r for r in csv.DictReader(handle) if r["iso3"] == "USA" and r["year"] == "2020")
+        self.assertAlmostEqual(float(row["production_mt"]), 70000)
+        self.assertAlmostEqual(float(row["tonne_factor"]), 0.70)
+        with (self.annual / "rice_milled_bilateral_trade_2002_2024_mt.csv").open() as handle:
+            row = next(r for r in csv.DictReader(handle) if r["exporter_iso3"] == "USA" and r["year"] == "2020")
+        self.assertAlmostEqual(float(row["trade_mt_net"]), 1700)  # 700 from paddy + 1000 already milled.
+        ledger = json.loads((self.package / "inputs_manifest.json").read_text())
+        self.assertEqual(ledger["effective_conversions"]["primary_production"]["27"], 0.70)
+        self.assertIn("BASELINE_DEFICITS.csv", ledger["files"])
+        readme = (self.package / "README_FSC_Inputs.md").read_text()
+        self.assertIn("item 27 × 0.7", readme)
+        self.assertIn("item 31 × 1.0", readme)
+        self.assertNotIn("item 27 × 0.67", readme)
+
+    def test_reviewed_build_refuses_negative_baseline_before_packaging(self):
+        with self.trade.open("a") as handle:
+            handle.write("33,231,15,Export Quantity,2021,t,60000\n")
+        self.build(pass_=False, contains="negative implied baseline")
+        with (self.package / "BASELINE_DEFICITS.csv").open() as handle:
+            cases = list(csv.DictReader(handle))
+        self.assertEqual(len(cases), 1)
+        self.assertEqual((cases[0]["crop"], cases[0]["year"], cases[0]["iso3"]), ("wheat", "2021", "CAN"))
+        self.assertAlmostEqual(float(cases[0]["implied_use_net_mt"]), -9000)
+        self.assertFalse((self.package / "inputs_manifest.json").exists())
+        self.assertFalse((self.d / "fixture_package.zip").exists())
+
+    def test_runner_reports_negative_baseline_despite_matching_hashes(self):
+        self.build()
+        # Simulate an older package with a valid manifest but without the new
+        # exporter-side baseline gate.
+        trade = self.annual / "wheat_bilateral_trade_2002_2024_mt.csv"
+        with trade.open("a") as handle:
+            handle.write("2020,CAN,USA,60000,60000,0\n")
+        manifest = self.package / "inputs_manifest.json"
+        m = json.loads(manifest.read_text())
+        m["files"][f"annual_networks_2002_2024/{trade.name}"] = hashlib.sha256(trade.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(m))
+        out = self.d / "negative_run"
+        self.run_book(out, pass_=False,
+                      contains="wheat 2020 CAN: P 50000.000 + I 1000.000 - E 60000.000 = -9000.000")
+        self.assertFalse((out / "run_manifest.json").exists())
+
+    def test_omitting_an_item_from_both_files_is_not_an_exclusion(self):
+        for path in (self.factors, self.review):
+            with path.open(newline="") as src:
+                reader = csv.DictReader(src)
+                header = reader.fieldnames
+                rows = [r for r in reader if r["cropid"] != "19"]
+            write_csv(path, header, ([r[k] for k in header] for r in rows))
+        self.build(pass_=False, contains="missing=[19]")
 
     def test_observed_blocked_bread_prevents_input_release(self):
         with self.trade.open("a") as f:

@@ -12,6 +12,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 
@@ -20,6 +21,8 @@ REVIEW_COLUMNS = {
     "target_basis", "source", "reason", "operation", "source_rate",
     "reviewed_by", "reviewed_on",
 }
+TARGET_BASIS = {"rice_milled": "milled_rice", "wheat": "wheat_grain_equivalent",
+                "maize": "maize_grain_equivalent", "soybean": "soybean_equivalent"}
 CROP_LABELS = {"rice": "rice_milled", "rice_milled": "rice_milled",
                "wheat": "wheat", "maize": "maize", "soybean": "soybean"}
 
@@ -81,13 +84,8 @@ def _decimal(text, where):
     return out
 
 
-def validate_review(factors_path, review_path, trade_factors, trade_crops, primary_factors, primary_crops):
-    """Match the full inventory and the exporter's effective coefficients.
-
-    The legacy CSV is not the only source of operational coefficients: notably,
-    rice trade and primary production use constants. Comparing both catches a
-    registry signed against a table that does not describe the actual code.
-    """
+def load_factor_inventory(factors_path):
+    """Read source multipliers exactly; reject factors not representable at runtime."""
     inventory = {}
     requires = {"crop", "cropid", "tonne_factor"}
     for row in _read_rows(factors_path, requires):
@@ -95,7 +93,16 @@ def validate_review(factors_path, review_path, trade_factors, trade_crops, prima
         crop = CROP_LABELS.get(row["crop"])
         if crop is None or item in inventory:
             raise ContractError(f"Duplicate item or unknown crop in mass factor table: item {item}")
-        inventory[item] = (crop, _decimal(row["tonne_factor"], f"mass factor table item {item}"))
+        value = _decimal(row["tonne_factor"], f"mass factor table item {item}")
+        if not math.isfinite(float(value)) or (value > 0 and float(value) == 0):
+            raise ContractError(f"Mass factor cannot be represented at runtime: item {item}")
+        inventory[item] = (crop, value)
+    return inventory
+
+
+def validate_review(factors_path, review_path, trade_factors, trade_crops, primary_factors, primary_crops):
+    """Check the declared review against all coefficients the export will use."""
+    inventory = load_factor_inventory(factors_path)
     for item in set(trade_factors) | set(primary_factors):
         if item not in inventory:
             raise ContractError(f"Effective item {item} has no mass-factor inventory row")
@@ -153,6 +160,16 @@ def validate_review(factors_path, review_path, trade_factors, trade_crops, prima
                     f"{where}: factor {factor} disagrees with operation {op} and source rate {rate} "
                     f"(implies {implied})"
                 )
+            if row["target_basis"] != TARGET_BASIS[crop]:
+                raise ContractError(f"{where}: target basis must be {TARGET_BASIS[crop]}")
+            if item == 31 and (row["product_form"] != "milled_rice" or op != "identity"):
+                raise ContractError(f"{where}: already-milled rice must use identity")
+            if item in primary_factors:
+                if crop == "rice_milled":
+                    if row["product_form"] != "paddy_rice" or not 0 < factor < 1:
+                        raise ContractError(f"{where}: paddy-to-milled recovery must reduce paddy mass")
+                elif op != "identity":
+                    raise ContractError(f"{where}: primary grain or bean mass uses identity")
             if item not in trade_factors and item not in primary_factors:
                 raise ContractError(f"{where}: no implemented conversion can use the vetted factor")
         elif row["status"] == "excluded" and (factor not in (None, Decimal(0)) or op != "exclude" or rate is not None):

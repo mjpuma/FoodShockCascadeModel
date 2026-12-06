@@ -29,13 +29,16 @@ import pandas as pd
 
 # The same module is importable both as a script and via Python's main package.
 if __package__:
-    from .conversion_contract import (ContractError, check_source_stability, reject_blocked,
+    from .audit_baseline import baseline_deficits, write_audit
+    from .conversion_contract import (ContractError, check_source_stability, load_factor_inventory, reject_blocked,
                                       source_digests, validate_review, write_manifest)
 else:
-    from conversion_contract import (ContractError, check_source_stability, reject_blocked,
+    from audit_baseline import baseline_deficits, write_audit
+    from conversion_contract import (ContractError, check_source_stability, load_factor_inventory, reject_blocked,
                                      source_digests, validate_review, write_manifest)
 
 ROOT = Path(__file__).resolve().parents[1]
+CANONICAL_INVENTORY = ROOT / "ancillary/mass_equivalent_factors.csv"
 
 YEAR_START = 2002
 YEAR_END = 2024
@@ -46,7 +49,6 @@ EU_SHARE_YEARS = (2019, 2020, 2021)
 HUBS = ("HKG", "ARE", "SGP", "NLD", "ITA")
 
 # Rice stays milled. PSD "Rice, Milled" is already milled and is not scaled again.
-RICE_PRODUCTION_ITEM = 27
 RICE_PRODUCTION_FACTOR = 0.67
 RICE_TRADE_FACTORS = {
     27: 0.67,
@@ -194,7 +196,7 @@ def parse_args():
     p.add_argument("--psd", type=Path)
     p.add_argument("--country-table", type=Path)
     p.add_argument("--fsc-countries", type=Path, default=ROOT / "ancillary/country_list195_2012to2016.csv")
-    p.add_argument("--factors", type=Path, default=ROOT / "ancillary/mass_equivalent_factors.csv")
+    p.add_argument("--factors", type=Path, default=CANONICAL_INVENTORY)
     p.add_argument("--out", "--out-dir", dest="out", type=Path, default=ROOT / "outputs/export_for_partners")
     p.add_argument("--conversion-review", type=Path,
                    help="Vetted conversion registry CSV. Without this, the package is labeled legacy.")
@@ -439,7 +441,10 @@ def require_unique_raw_keys(chunk, columns, seen, source):
         seen.add(key)
 
 
-def read_production(path, factors, crop_of, year_start, year_end, log, review=None, audit=None):
+def read_production(path, factors, crop_of, year_start, year_end, log, review=None, audit=None,
+                    *, primary_factors=None):
+    if primary_factors is None:
+        primary_factors = PRIMARY_FACTOR_BY_ITEM
     primary = set(PRIMARY_ITEM.values())
     seen = set() if review is not None else None
     pieces = []
@@ -473,7 +478,7 @@ def read_production(path, factors, crop_of, year_start, year_end, log, review=No
                 bad = sorted(set(chunk.loc[scale.isna(), "Unit"].astype(str)))
                 raise SystemExit(f"Unrecognised production unit: {bad}")
             chunk = chunk.copy()
-            chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(PRIMARY_FACTOR_BY_ITEM)
+            chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(primary_factors)
             chunk["crop"] = chunk["Item Code"].map(PRIMARY_CROP_BY_ITEM)
             chunk["fao"] = chunk["Area Code"].astype(int)
             chunk["year"] = chunk["Year"].astype(int)
@@ -851,7 +856,7 @@ def add_imputation(reserves, prod_iso, trade, log):
     return merged
 
 
-def balanced_production(prod_iso, lookup, years_seen, year_start, year_end):
+def balanced_production(prod_iso, lookup, years_seen, year_start, year_end, primary_factors):
     rows = []
     isos = lookup["iso3"].tolist()
     present = {(r.crop, r.iso3, int(r.year)): float(r.mt) for r in prod_iso.itertuples(index=False)}
@@ -866,7 +871,7 @@ def balanced_production(prod_iso, lookup, years_seen, year_start, year_end):
                     "year": year,
                     "production_mt": present.get((crop, iso, year), 0.0),
                     "source_item": item,
-                    "tonne_factor": PRIMARY_FACTOR[crop],
+                    "tonne_factor": primary_factors[item],
                 })
     return pd.DataFrame(rows)
 
@@ -925,9 +930,19 @@ def write_crop_files(frame, out_dir, stem, columns, year_start, year_end):
         sub.to_csv(path, index=False, na_rep="")
 
 
-def write_readme(path, args, log, coverage):
+def write_readme(path, args, log, coverage, primary_factors, trade_factors, trade_crops, review):
     blocked = coverage[coverage["status"] == "blocked_missing_faostat"]
     blocked_years = sorted(set(blocked["year"].tolist())) if len(blocked) else []
+    factor_rows = []
+    for psd_name, crop in PSD_COMMODITY.items():
+        item = PRIMARY_ITEM[crop]
+        applied = "; ".join(f"item {code} × {trade_factors[code]}" for code in sorted(trade_factors)
+                            if trade_crops[code] == crop and (review is None or review[code].status == "vetted"))
+        factor_rows.append(f"| `{crop}` | item {item} × {primary_factors[item]} | {applied or 'none'} | `{psd_name}` |")
+    factor_table = "\n".join(factor_rows)
+    audit_note = ("The reviewed build passed baseline balance checks; the hashed "
+                  "`BASELINE_DEFICITS.csv` has no data rows."
+                  if review is not None else "No baseline balance is certified for a legacy build.")
     text = f"""# FSC network inputs for flood-loss analysis
 
 Metric tons. Rice is milled equivalent. Country keys are ISO3. The panel is the
@@ -941,16 +956,12 @@ not independently approve the review's scientific assumptions.
 
 ## Units
 
-This table describes the legacy basis and typical factors. In a reviewed
-build, the exact factors used and any intentional exclusions are recorded
-in `inputs_manifest.json`.
+These are the mass factors used for this build. See the manifest for source
+and review details. Stocks change units but not commodity form.
 
-| Crop | Production | Trade | USDA PSD stocks |
+| Crop | FAOSTAT production | FAOSTAT trade | USDA PSD stocks |
 |---|---|---|---|
-| `rice_milled` | item 27 times 0.67 | item 27 times 0.67; items 28 and 29 times 0.8375 (0.67/0.80); items 31, 32, and 38 times 1 | `Rice, Milled`, already milled, times 1 |
-| `wheat` | item 15 | grain and product factors in `ancillary/mass_equivalent_factors.csv` | `Wheat` |
-| `maize` | item 56 | grain and flour factors in that table; oil and green maize excluded | `Corn` |
-| `soybean` | item 236 | beans only; oil and cake excluded | `Oilseed, Soybean` |
+{factor_table}
 
 The USDA PSD source token `1000 MT` means thousands of metric tons; these
 values are multiplied by 1,000, not by one million. FAOSTAT production and
@@ -1022,18 +1033,14 @@ every year in the window, including PSD-only years.
 
 Blocked FAOSTAT years in this build: {blocked_years if blocked_years else "none"}.
 
+{audit_note}
+
 ## Rebuild
 
-```bash
-python3 main/export_inputs.py \\
-  --production /path/to/Production_....csv \\
-  --trade /path/to/Trade_DetailedTradeMatrix_....csv \\
-  --psd /path/to/psd_alldata.csv
-```
-
-Paths default to the FAOSTAT files already on this machine, the FoodTradeNetwork
-trade matrix, and `sheaf-model/data/usda_psd/psd_alldata.csv`. A newer
-production file and trade matrix fill 2022-2024 without a code change.
+Follow `docs/annual-inputs-and-provenance.md` in the source repository. Use the
+exact archived input files, factor table and review identified in the manifest
+and choose new output paths. Without the review file the exporter writes a
+legacy package, even if you pass the same raw production and trade files.
 
 ## Build notes
 
@@ -1043,11 +1050,9 @@ production file and trade matrix fill 2022-2024 without a code change.
     path.write_text(text)
 
 
-def zip_directory(src, dest):
+def zip_directory(src, dest, *, exclusive=False):
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if dest.exists():
-        dest.unlink()
-    with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(dest, "x" if exclusive else "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(src.rglob("*")):
             if not path.is_file():
                 continue
@@ -1115,23 +1120,45 @@ def main():
         "usda_psd": args.psd, "country_crosswalk": args.country_table,
         "fsc_country_panel": args.fsc_countries, "mass_factor_table": args.factors,
         "exporter": Path(__file__), "contract_code": Path(__file__).with_name("conversion_contract.py"),
+        "baseline_audit_code": Path(__file__).with_name("audit_baseline.py"),
     }
     review = None
     if args.conversion_review is not None:
         source_paths["conversion_review"] = args.conversion_review
+        source_paths["canonical_inventory"] = CANONICAL_INVENTORY
         if args.year_start > args.year_end or args.baseline_start > args.baseline_end:
             raise ContractError("Invalid year range in reviewed build")
         if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
             raise ContractError("A reviewed build requires a new or empty output directory")
+        if args.zip.exists() or args.zip.is_symlink():
+            raise ContractError("A reviewed build requires a new archive path")
         if args.zip.resolve().is_relative_to(args.out.resolve()):
             raise ContractError("Place --zip outside the output directory")
     if any(args.zip.resolve() == src.resolve() for src in source_paths.values()):
         raise ContractError("The archive destination cannot overwrite a build input")
     source_records, source_stats = source_digests(source_paths)
-    factors, crop_of = load_trade_factors(args.factors)
-    if args.conversion_review is not None:
+    primary_factors = PRIMARY_FACTOR_BY_ITEM
+    if args.conversion_review is None:
+        factors, crop_of = load_trade_factors(args.factors)
+    else:
+        # Reviewed builds use the supplied factor table for both streams. Never
+        # override an approved quantity with a legacy (e.g. rice milling) value.
+        inventory = load_factor_inventory(args.factors)
+        canonical = load_factor_inventory(CANONICAL_INVENTORY)
+        missing = sorted(canonical.keys() - inventory.keys())
+        unexpected = sorted(inventory.keys() - canonical.keys())
+        reassigned = sorted(code for code in inventory.keys() & canonical.keys()
+                            if inventory[code][0] != canonical[code][0])
+        if missing or unexpected or reassigned:
+            raise ContractError(
+                "Reviewed factors do not cover the FSC item inventory: "
+                f"missing={missing}, unexpected={unexpected}, wrong crop={reassigned}"
+            )
+        factors = {item: float(value) for item, (_, value) in inventory.items() if value > 0}
+        crop_of = {item: inventory[item][0] for item in factors}
+        primary_factors = {item: float(inventory[item][1]) for item in PRIMARY_CROP_BY_ITEM}
         review = validate_review(args.factors, args.conversion_review, factors, crop_of,
-                                 PRIMARY_FACTOR_BY_ITEM, PRIMARY_CROP_BY_ITEM)
+                                 primary_factors, PRIMARY_CROP_BY_ITEM)
     audit = {}
     log = []
     log.append("Conversion review: " + ("validated for this scope" if review is not None else "legacy, not reviewed"))
@@ -1144,7 +1171,8 @@ def main():
 
     print("Reading production", flush=True)
     prod, years_prod = read_production(
-        args.production, factors, crop_of, args.year_start, args.year_end, log, review, audit
+        args.production, factors, crop_of, args.year_start, args.year_end, log, review, audit,
+        primary_factors=primary_factors,
     )
     share_map = shares_by_crop(prod, log)
     prod = split_all_production(prod, share_map)
@@ -1169,7 +1197,7 @@ def main():
     print("Imputing missing stocks", flush=True)
     reserves = add_imputation(reserves, prod_iso, trade, log)
 
-    production = balanced_production(prod_iso, lookup, years_prod, args.year_start, args.year_end)
+    production = balanced_production(prod_iso, lookup, years_prod, args.year_start, args.year_end, primary_factors)
     coverage = coverage_rows(
         production, reserves, trade, years_prod, years_trade, args.year_start, args.year_end
     )
@@ -1190,6 +1218,21 @@ def main():
             raise ContractError("Something wrote to the reviewed output directory during the build")
 
     out = args.out
+    if review is not None:
+        # Do not certify an infeasible network. Save diagnostics, not a package.
+        try:
+            deficits = baseline_deficits(production, trade)
+        except ValueError as exc:
+            raise ContractError(f"Invalid baseline network: {exc}") from exc
+        check_source_stability(source_paths, source_stats)
+        out.mkdir(parents=True, exist_ok=True)
+        report = out / "BASELINE_DEFICITS.csv"
+        write_audit(deficits, report)
+        if not deficits.empty:
+            raise ContractError(
+                f"Negative implied baseline domestic use below -1 t for {len(deficits)} "
+                f"country/crop/years; see {report}. No verified package was written."
+            )
     out.mkdir(parents=True, exist_ok=True)
     lookup.to_csv(out / "country_lookup_ISO3_FAO.csv", index=False, na_rep="")
     coverage.to_csv(out / "COVERAGE.csv", index=False)
@@ -1221,7 +1264,8 @@ def main():
         write_crop_files(reserves, folder, res_stem, res_cols, y0, y1)
         write_crop_files(trade, folder, tr_stem, trade_cols, y0, y1)
 
-    write_readme(out / "README_FSC_Inputs.md", args, log, coverage)
+    write_readme(out / "README_FSC_Inputs.md", args, log, coverage,
+                 primary_factors, factors, crop_of, review)
     check_source_stability(source_paths, source_stats)
     scope = {name: getattr(args, name) for name in (
         "year_start", "year_end", "baseline_start", "baseline_end", "net_reexports"
@@ -1229,16 +1273,19 @@ def main():
     scope["exporter_runtime"] = {"python": platform.python_version(), "numpy": np.__version__,
                                  "pandas": pd.__version__}
     effective = {
-        "primary_production": {str(code): f for code, f in PRIMARY_FACTOR_BY_ITEM.items()
+        "primary_production": {str(code): f for code, f in primary_factors.items()
                                if review is None or review[code].status == "vetted"},
         "bilateral_trade": {str(code): f for code, f in factors.items()
                             if review is None or review[code].status == "vetted"},
         "usda_psd": {"raw_unit": "1000_metric_tonnes", "tonne_factor": 1000,
                      "commodity_basis": PSD_COMMODITY},
     }
-    write_manifest(out, annual.glob("*.csv"), source_records, scope, effective, review, audit)
+    manifest_files = sorted(annual.glob("*.csv"))
+    if review is not None:
+        manifest_files.append(report)
+    write_manifest(out, manifest_files, source_records, scope, effective, review, audit)
     print("Zipping", flush=True)
-    zip_directory(out, args.zip)
+    zip_directory(out, args.zip, exclusive=review is not None)
     print(f"Wrote {out}")
     print(f"Wrote {args.zip}")
     print(coverage.groupby(["series", "status"]).size().to_string())

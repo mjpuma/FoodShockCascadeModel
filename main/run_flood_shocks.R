@@ -336,22 +336,47 @@ country_rows <- list()
 edge_rows <- list()
 pairs <- unique(shocks[, c("crop", "year")])
 pairs <- pairs[order(pairs$crop, pairs$year), ]
+# Check every requested baseline before running any solver. Report the actual
+# deficit and ingredients rather than hiding it with a clamp or balancing flow.
+baseline_checks <- lapply(seq_len(nrow(pairs)), function(i) {
+    crop <- pairs$crop[i]
+    year <- pairs$year[i]
+    missing_stocks <- validate_network_year(bundles[[crop]], crop, year, mode)
+    net <- build_year_network(bundles[[crop]], year)
+    if (any(!is.finite(net$C))) stop("Non-finite implied baseline domestic use for ", crop, " ", year)
+    negative <- which(net$C < -1)
+    if (length(negative)) {
+        negative <- negative[order(net$C[negative], names(net$C)[negative])]
+        details <- sprintf("%s %d %s: P %.3f + I %.3f - E %.3f = %.3f",
+                           crop, year, net$iso[negative], net$P[negative],
+                           colSums(net$E)[negative], rowSums(net$E)[negative], net$C[negative])
+    } else {
+        details <- character()
+    }
+    list(missing_stocks = missing_stocks, deficits = details)
+})
+deficits <- unlist(lapply(baseline_checks, function(check) check$deficits), use.names = FALSE)
+if (length(deficits) && mode == "verified") {
+    stop("Negative implied baseline domestic use below -1 t for ", length(deficits),
+         " country/crop/years (metric tons): ", paste(head(deficits, 8L), collapse = "; "),
+         if (length(deficits) > 8L) "; additional rows not shown",
+         ". Reconcile production and trade before a verified run. See main/audit_baseline.py.")
+}
+for (i in seq_len(nrow(pairs))) {
+    missing_stocks <- baseline_checks[[i]]$missing_stocks
+    if (missing_stocks && missing_stock_policy == "error") {
+        stop(pairs$crop[i], " ", pairs$year[i], ": missing beginning stocks for ", missing_stocks,
+             " countries; supply them or explicitly select FSC_MISSING_STOCKS=zero")
+    }
+}
 message(sprintf("Crop-years: %d. Rules: 2. Alpha: 0 and 1.", nrow(pairs)))
 for (i in seq_len(nrow(pairs))) {
     crop <- pairs$crop[i]
     year <- pairs$year[i]
     block <- shocks[shocks$crop == crop & shocks$year == year, ]
-    missing_stocks <- validate_network_year(bundles[[crop]], crop, year, mode)
-    if (missing_stocks && missing_stock_policy == "error") {
-        stop(crop, " ", year, ": missing beginning stocks for ", missing_stocks,
-             " countries; supply them or explicitly select FSC_MISSING_STOCKS=zero")
-    }
+    missing_stocks <- baseline_checks[[i]]$missing_stocks
     net <- build_year_network(bundles[[crop]], year)
-    negative_baseline_use <- sum(net$C < -1)
-    if (negative_baseline_use && mode == "verified") {
-        stop("Negative implied baseline domestic use below -1 t for ", crop, " ", year,
-             "; reconcile production and trade before a verified run")
-    }
+    negative_baseline_use <- length(baseline_checks[[i]]$deficits)
     dP <- setNames(rep(0, net$nc), net$iso)
     present <- block$iso3 %in% net$iso
     if (!all(present)) stop("Missing country in ", crop, " ", year)

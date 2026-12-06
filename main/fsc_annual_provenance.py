@@ -88,7 +88,8 @@ def checked_lineage(manifest):
     if not isinstance(sources, dict) or not required_sources <= set(sources):
         raise ValueError("Verified network manifest is missing required source_inputs records")
     records = {}
-    for key in sorted(required_sources):
+    supplemental_sources = {"baseline_audit_code", "canonical_inventory"} & sources.keys()
+    for key in sorted(required_sources | supplemental_sources):
         record = sources[key]
         if not isinstance(record, dict):
             raise ValueError(f"Verified network manifest has invalid source record: {key}")
