@@ -14,6 +14,22 @@ This repository also holds a metric-ton build for 2002 to 2024, used to examine 
 
 Run every command from the repository root.
 
+## Scenario design guide
+
+Choose the simplest approach that answers the research question. Keep **direct exposure** (what is at risk before anyone responds) separate from **simulated impacts** after stocks and trade adjust.
+
+| Focus / research question | Best approach | What FSC supports |
+|---|---|---|
+| **Direct policy exposure:** Who is exposed if a country restricts grain, flour, or both? | Identify the covered products, dates and exemptions. Apply the restriction to item-level bilateral shipments before aggregating or netting out re-exports. Report metric tons at risk and the share of each importer's supply, stating the denominator. Growing origin matters only if the policy distinguishes it. | The [2015 export-ban model](erl2015/README.md) and [mean-network benchmarks](#benchmark-and-figures) illustrate crop-level restrictions. A grain-versus-flour policy analysis needs item-level accounting outside the annual runner. |
+| **Shock propagation:** Where does a harvest loss show up after stock draws and trade adjustment? | Use the annual network and stock-then-split; compare stock assumptions. Report the production loss separately from modeled domestic-use losses at home and abroad, country by country. | The [annual workbook runner](#annual-workbook-runs) supports wheat, maize and milled rice production shocks. It does not impose a new export ban. New work requires a reviewed input package. |
+| **Processing and substitution:** Can an importer replace flour with grain? | Keep grain and flour separate. Link them using milling yields, usable capacity, stocks and time to switch. Report the flour shortfall after feasible replacement. | Not implemented in the annual runner. An aggregate wheat-equivalent network does not model milling or substitution. |
+| **Upstream origin:** Where was the grain behind a flour shipment grown? | Use observed sourcing where available. Otherwise test explicit sourcing assumptions or an origin-tracing method, keeping growing, milling and exporting countries distinct. Report inferred shares as estimates. | Not implemented in the annual runner. See the [groundwater-depletion study](https://doi.org/10.1038/nature21403) for a case where growing origin matters. |
+| **Nutrient exposure:** How much energy or protein is carried by the shipments at risk? | Apply the matching FoodNutritionDB composition factor to the physical mass of each product before summing kcal or kg of protein. Report how much trade was matched and which items were not. Keep composition factors separate from grain-equivalent mass factors. | [Post-run kcal reporting](#foodnutritiondb-energy-reporting) gives illustrative grain or milled equivalents. It does not recover product-specific nutrient flows from an aggregated network. |
+| **Persistence and recovery:** Does a shock outlast the event because stocks are depleted? | Compare baseline and shock paths over several years. Specify the shock duration and replenishment; carry ending stocks into the next year without counting them again. Report annual and cumulative loss and time to recovery. | The annual runner compares **independent crop-years**. The [published scenario library](#dynamic-scenarios) has a four-year wheat example with stock carryover on a fixed baseline trade network. A linked run on year-specific networks, or one with evolving trade links, requires additional development. |
+| **Household consequences:** Who eats less, and what intervention would help? | Pair country-level disruption estimates with evidence on prices, access, diets and response options. | FSC models domestic use, not household intake or the effects of relief. |
+
+**If a workbook spans several years:** `shock_y1_t` is a carryover production loss supplied by the analyst and applied in the row's year. It does not carry stocks forward or make the annual runs sequential. For a first linked scenario, compare a one-year shock with a two-year shock over the same three-year horizon. Hold trade rules fixed and let stocks carry forward before adding supplier switching or milling responses.
+
 ## Quick start
 
 ### New annual work: verified input package required
