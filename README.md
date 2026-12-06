@@ -540,4 +540,6 @@ python ../FoodNutritionDB/scripts/report_model_energy.py fsc \
 
 The cascade remains in tonnes; rice is already milled. A domestic-use equivalent is not a dietary estimate.
 
+The [wheat extraction pilot](https://github.com/mjpuma/FoodNutritionDB/blob/692edd8b22c38f5e819c949e3637a179b3f1e634/docs/benchmarks/wheat-extraction/README.md) also checks a pre-run conversion on the 2020 wheat network. Four paired stock-then-split scenarios in tonnes and kcal agree after scaling the tolerance and converting back. This test does not change the annual runner, approve the bread coefficient, or simulate a bakery disruption.
+
 See [Research Model Connections](https://mjpuma.github.io/model-connections.html) for the cross-project map.
