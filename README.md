@@ -37,6 +37,12 @@ Choose the simplest approach that answers the research question. Keep **direct e
 - **Multi-year stock depletion:** [Heslin et al. (2020)](https://doi.org/10.3389/fsufs.2020.00026) used a four-year U.S. Dust Bowl analogue to examine repeated wheat harvest losses. It illustrates how losses can draw down reserves, even when the effect on domestic use is relatively small.
 - **Growing origin:** [Dalin et al. (2017)](https://doi.org/10.1038/nature21403) traced crop trade through intermediaries to attribute groundwater depletion to the producing country. That is a different question from estimating the direct effect of an export ban.
 
+### Research extension: nutrient shocks
+
+**When does replacing lost calories fail to replace lost nutrients?** Wheat yield and export shocks have already been studied for energy, protein, and minerals ([Tanaka et al., 2021](https://doi.org/10.3390/foods10061414)). See also [Yin et al. (2026)](https://www.sciencedirect.com/science/article/pii/S0959652626017415) on production shocks and micronutrient supply and [Laber et al. (2023)](https://doi.org/10.1038/s43016-023-00771-4) on shocks transmitted through trade and food processing.
+
+A focused test would keep grain and flour separate, using [India’s 2022 restrictions](https://www.pib.gov.in/PressReleasePage.aspx?PRID=1854353&lang=2&reg=48) as a case. Compare replacements that restore the same calories, but may deliver different amounts of iron or zinc. Check against observed trade and test sensitivity to milling capacity and documented fortification. The test is whether a nutrient measure changes which importers to prioritize or which replacements to favor. This concerns nutrient availability, not dietary intake.
+
 ## Quick start
 
 ### New annual work: verified input package required
