@@ -527,3 +527,15 @@ If you use this model, please cite the papers it comes from.
 - Heslin, A., Puma, M. J., Marchand, P., et al. (2020). Simulating the cascading effects of an extreme agricultural production shock. *Frontiers in Sustainable Food Systems*, 4, 26. doi:[10.3389/fsufs.2020.00026](https://doi.org/10.3389/fsufs.2020.00026)
 
 `CITATION.cff` in the repository root holds the same references in machine-readable form, and GitHub shows it under "Cite this repository".
+
+## FoodNutritionDB energy reporting
+
+The [FoodNutritionDB reporter](https://github.com/mjpuma/FoodNutritionDB/blob/fe397b5b00f0402e2688efc5798130115d51447d/docs/model-energy-reporting.md#foodshockcascademodel-fsc) adds illustrative kcal equivalents to a separate CSV. From this repository, with FoodNutritionDB checked out alongside it:
+
+```sh
+python ../FoodNutritionDB/scripts/report_model_energy.py fsc \
+  outputs/flood_benchmarks/allocation_comparison.csv fsc_energy.csv \
+  --mass-column consumption_loss_mt
+```
+
+The cascade remains in tonnes; rice is already milled. A domestic-use equivalent is not a dietary estimate.
