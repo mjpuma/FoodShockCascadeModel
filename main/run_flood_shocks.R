@@ -1,68 +1,238 @@
-# Run the flood-shock table on each year's own network.
-# From the repository root:
-#   Rscript main/run_flood_shocks.R
-#
-# Primary rule: stock-then-split. Sensitivity: modified PTA, the published PTA
-# update with the empty-reserve freeze off. Alpha is 0 or 1. Missing beginning
-# stocks are zero. The applied loss is shock_total_t, which already includes
-# the second-year term. The 2018-2021 mean is not used.
+# Run annual flood shocks on each event year's network, not the 2018-2021 mean.
+# From the repository root, see docs and set FSC_FLOOD_TABLE explicitly.
+# FSC_INPUT_MODE=verified (default) requires a verified package manifest.
+# FSC_INPUT_MODE=legacy is an explicit opt-in for reproducing old inputs.
+# Quantities are metric tonnes on the declared commodity basis, never kcal.
+# Primary: stock-then-split. Sensitivity: modified PTA. Alpha is 0 or 1.
+# Missing reported beginning stocks are counted and treated as zero, not imputed.
 
 suppressPackageStartupMessages(library(dplyr))
 source("main/FSC_component_funcs.R")
 source("main/FSC_sim_funcs.R")
 
-# The draft flood-shock table is kept local and is not distributed with the
-# repository. Point FSC_FLOOD_TABLE at it, or place one file matching
-# data/*flood_shock_table*.xlsx in data/.
+mode <- Sys.getenv("FSC_INPUT_MODE", "verified")
+if (!mode %in% c("verified", "legacy")) stop("FSC_INPUT_MODE must be verified or legacy")
+if (mode == "verified" && !nzchar(trimws(Sys.getenv("FSC_RUN_BY")))) {
+    stop("Verified mode requires FSC_RUN_BY (the self-reported operator)")
+}
+missing_stock_policy <- Sys.getenv("FSC_MISSING_STOCKS", if (mode == "verified") "error" else "zero")
+if (!missing_stock_policy %in% c("error", "zero")) stop("FSC_MISSING_STOCKS must be error or zero")
 shock_path <- Sys.getenv("FSC_FLOOD_TABLE", "")
 if (!nzchar(shock_path)) {
-    found <- sort(Sys.glob("data/*flood_shock_table*.xlsx"), decreasing = TRUE)
-    if (length(found) == 0) {
-        stop("No draft flood-shock table found. Set FSC_FLOOD_TABLE or put the workbook in data/.")
-    }
-    shock_path <- found[1]
+    if (mode == "verified") stop("Verified mode requires explicit FSC_FLOOD_TABLE")
+    found <- sort(Sys.glob("data/*flood_shock_table*.xlsx"))
+    if (length(found) != 1L) stop(
+        "Legacy auto-discovery requires exactly one workbook; set FSC_FLOOD_TABLE otherwise"
+    )
+    shock_path <- found[[1L]]
 }
-message("Shock table: ", shock_path)
-annual_dir <- "outputs/export_for_partners/annual_networks_2002_2024"
-out_dir <- "outputs/flood_shocks"
-dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+if (!file.exists(shock_path) || dir.exists(shock_path)) stop("Shock workbook does not exist")
+shock_name <- basename(shock_path)
+annual_dir <- Sys.getenv("FSC_NETWORK_DIR", "outputs/export_for_partners/annual_networks_2002_2024")
+if (!dir.exists(annual_dir)) stop("FSC_NETWORK_DIR is not an annual network directory")
+annual_dir <- normalizePath(annual_dir, mustWork = TRUE)
+out_dir <- Sys.getenv("FSC_OUTPUT_DIR", "")
+if (!nzchar(out_dir)) {
+    out_dir <- tempfile(
+        pattern = paste0(format(Sys.time(), "%Y%m%dT%H%M%S", tz = "UTC"), "-"),
+        tmpdir = "outputs/flood_shocks"
+    )
+}
+if (file.exists(out_dir) || dir.exists(out_dir)) stop("FSC_OUTPUT_DIR already exists; choose a new path")
 
-crops <- c("rice_milled", "wheat", "maize")
+allowed_crops <- c("rice_milled", "wheat", "maize")
+product_forms <- c(rice_milled = "milled_rice", wheat = "wheat_grain", maize = "maize_grain")
 alphas <- c(0, 1)
 rules <- list(
     list(allocation_rule = "stock_then_split", kind = "split"),
     list(allocation_rule = "modified_pta", kind = "pta")
 )
+split_tol <- 1
+split_kmax <- 5000L
+pta_kmax <- 50L
+pta_cfrac <- 0.01
 
-read_shock_table <- function(path) {
-    py <- tempfile(fileext = ".py")
-    dest <- tempfile(fileext = ".csv")
-    writeLines(c(
-        "import pandas as pd",
-        sprintf("pd.read_excel(r'%s', sheet_name='shocks').to_csv(r'%s', index=False)", path, dest)
-    ), py)
-    status <- system2("python3", py)
-    if (!identical(status, 0L)) stop("Could not read the shock workbook")
-    utils::read.csv(dest, stringsAsFactors = FALSE)
+provenance <- function(args) {
+    tool <- "main/fsc_annual_provenance.py"
+    status <- system2("python3", args = shQuote(c(tool, args)))
+    if (!identical(status, 0L)) stop("Annual input/provenance check failed")
 }
 
-message("Reading shock table")
-shocks <- read_shock_table(shock_path)
-needed <- c("crop", "iso3", "year", "shock_y0_t", "shock_y1_t", "shock_total_t", "production_mt", "capped_at_production")
-missing <- setdiff(needed, names(shocks))
-if (length(missing)) stop("Shock table is missing columns: ", paste(missing, collapse = ", "))
-if (any(!shocks$crop %in% crops)) stop("Unexpected crop in the shock table")
-if (any(shocks$shock_total_t < 0)) stop("Negative shock_total_t")
-shocks$capped_at_production <- tolower(as.character(shocks$capped_at_production)) %in% c("true", "1", "yes")
-gap <- abs(shocks$shock_y0_t + shocks$shock_y1_t - shocks$shock_total_t)
-if (any(gap > 0.2)) stop("shock_total_t is not the sum of y0 and y1")
+read_csv <- function(path) {
+    utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE,
+                    blank.lines.skip = TRUE, na.strings = c("", "NA"), fileEncoding = "UTF-8")
+}
+
+require_columns <- function(frame, required, label) {
+    if (anyDuplicated(names(frame))) stop(label, " contains duplicate column names")
+    missing <- setdiff(required, names(frame))
+    if (length(missing)) stop(label, " is missing columns: ", paste(missing, collapse = ", "))
+}
+
+finite_numbers <- function(x, label, allow_blank = FALSE) {
+    raw <- as.character(x)
+    blank <- is.na(x) | trimws(raw) == ""
+    values <- suppressWarnings(as.numeric(raw))
+    if (any(!is.finite(values) & !(allow_blank & blank))) {
+        stop(label, " must contain finite numbers", if (allow_blank) " or blank cells" else "")
+    }
+    values[blank] <- NA_real_
+    values
+}
+
+validate_year <- function(values, label) {
+    year <- finite_numbers(values, label)
+    if (any(year != trunc(year) | year < 2002 | year > 2024)) {
+        stop(label, " must be integer years within the network period 2002-2024")
+    }
+    as.integer(year)
+}
+
+validate_iso <- function(values, label) {
+    iso <- as.character(values)
+    if (any(is.na(iso) | !grepl("^[A-Z]{3}$", iso))) stop(label, " must be uppercase three-letter country codes")
+    iso
+}
+
+reject_duplicates <- function(data, cols, label) {
+    if (anyDuplicated(data[, cols, drop = FALSE])) stop(label, " has duplicate keys: ", paste(cols, collapse = "/"))
+}
+
+validate_shocks <- function(shocks, mode) {
+    required <- c("crop", "iso3", "year", "shock_y0_t", "shock_y1_t",
+                  "shock_total_t", "production_mt", "capped_at_production")
+    if (mode == "verified") required <- c(required, "unit", "product_form")
+    require_columns(shocks, required, "Shock table")
+    if (!nrow(shocks)) stop("Shock table is empty")
+    if (any(!shocks$crop %in% allowed_crops)) stop("Unexpected crop in the shock table")
+    shocks$year <- validate_year(shocks$year, "Shock-table year")
+    shocks$iso3 <- validate_iso(shocks$iso3, "Shock-table iso3")
+    reject_duplicates(shocks, c("crop", "iso3", "year"), "Shock table")
+    if ("unit" %in% names(shocks) &&
+        any(is.na(shocks$unit) | shocks$unit != "metric_tonnes")) {
+        stop("Shock-table unit must be metric_tonnes")
+    }
+    if ("product_form" %in% names(shocks) &&
+        any(is.na(shocks$product_form) |
+            shocks$product_form != unname(product_forms[shocks$crop]))) {
+        stop("Shock-table product_form must match crop (milled_rice, wheat_grain, maize_grain)")
+    }
+    for (field in c("shock_y0_t", "shock_y1_t", "shock_total_t", "production_mt")) {
+        shocks[[field]] <- finite_numbers(shocks[[field]], paste("Shock-table", field))
+        if (any(shocks[[field]] < 0)) stop(field, " must be nonnegative metric tonnes")
+    }
+    cap <- tolower(trimws(as.character(shocks$capped_at_production)))
+    if (any(!cap %in% c("true", "false", "1", "0", "yes", "no"))) {
+        stop("capped_at_production must be explicitly true or false")
+    }
+    shocks$capped_at_production <- cap %in% c("true", "1", "yes")
+    if (any(abs(shocks$shock_y0_t + shocks$shock_y1_t - shocks$shock_total_t) > 0.2)) {
+        stop("shock_total_t is not the sum of y0 and y1 (within the 0.2 t rounding tolerance)")
+    }
+    if (any(shocks$shock_total_t > shocks$production_mt + 1e-6)) {
+        stop("Applied loss exceeds workbook production")
+    }
+    if (any(shocks$capped_at_production &
+            abs(shocks$shock_total_t - shocks$production_mt) > 0.2)) {
+        stop("A capped loss must equal workbook production within 0.2 t")
+    }
+    shocks
+}
+
+message("Reading explicitly recorded shock workbook (", mode, "): ", shock_name)
+shock_csv <- tempfile(fileext = ".csv")
+workbook_sha <- tempfile()
+provenance(c("workbook-csv", shock_path, shock_csv, workbook_sha))
+shocks <- validate_shocks(read_csv(shock_csv), mode)
+unlink(shock_csv)
+
+# Only these crops are read and consumed. A change to any of their three files
+# invalidates a verified input package even if just one crop-year is requested.
+crops <- sort(unique(shocks$crop))
+crop_arg <- paste(crops, collapse = ",")
+preflight <- tempfile(fileext = ".json")
+window_path <- tempfile()
+provenance(c("preflight", mode, shock_path, annual_dir, crop_arg, preflight,
+             "--workbook-sha-file", workbook_sha, "--window-file", window_path))
+window <- scan(window_path, what = integer(), quiet = TRUE)
+unlink(c(workbook_sha, window_path))
+if (length(window) != 2L || any(shocks$year < window[1L] | shocks$year > window[2L])) {
+    stop("Shock year is outside the declared annual package range")
+}
 
 read_annual <- function(crop) {
+    name <- function(kind) file.path(annual_dir, sprintf("%s_%s_%d_%d_mt.csv", crop, kind, window[1L], window[2L]))
     list(
-        production = read.csv(file.path(annual_dir, sprintf("%s_production_2002_2024_mt.csv", crop)), stringsAsFactors = FALSE),
-        reserves = read.csv(file.path(annual_dir, sprintf("%s_reserves_2002_2024_mt.csv", crop)), stringsAsFactors = FALSE),
-        trade = read.csv(file.path(annual_dir, sprintf("%s_bilateral_trade_2002_2024_mt.csv", crop)), stringsAsFactors = FALSE)
+        production = read_csv(name("production")),
+        reserves = read_csv(name("reserves")),
+        trade = read_csv(name("bilateral_trade"))
     )
+}
+
+validate_network <- function(bundle, crop) {
+    specs <- list(
+        production = list(keys = c("iso3", "year"), value = "production_mt"),
+        reserves = list(keys = c("iso3", "year"), value = "beginning_stocks_mt"),
+        trade = list(keys = c("exporter_iso3", "importer_iso3", "year"), value = "trade_mt_net")
+    )
+    for (kind in names(specs)) {
+        spec <- specs[[kind]]
+        frame <- bundle[[kind]]
+        label <- paste(crop, kind)
+        require_columns(frame, c(spec$keys, spec$value), label)
+        frame$year <- validate_year(frame$year, paste(label, "year"))
+        if (any(frame$year < window[1L] | frame$year > window[2L])) {
+            stop(label, " contains rows outside the declared annual package range")
+        }
+        for (field in setdiff(spec$keys, "year")) {
+            frame[[field]] <- validate_iso(frame[[field]], paste(label, field))
+        }
+        reject_duplicates(frame, spec$keys, label)
+        frame[[spec$value]] <- finite_numbers(frame[[spec$value]], paste(label, spec$value),
+                                              allow_blank = kind == "reserves")
+        if (any(frame[[spec$value]] < 0, na.rm = TRUE)) stop(label, " contains negative quantities")
+        if (kind == "trade" && any(frame$exporter_iso3 == frame$importer_iso3)) {
+            stop(label, " contains self-trade")
+        }
+        bundle[[kind]] <- frame
+    }
+    bundle
+}
+
+# Compare each workbook row to the exact crop-country-year network production.
+# The 1 t alignment allowance is for workbook rounding, not a licence to
+# silently cap the actual simulated loss to a different amount.
+validate_shock_alignment <- function(shocks, bundles) {
+    for (i in seq_len(nrow(shocks))) {
+        row <- shocks[i, ]
+        prod <- bundles[[row$crop]]$production
+        match <- prod$iso3 == row$iso3 & prod$year == row$year
+        if (sum(match) != 1L) stop("No unique network production for ", row$crop, "/", row$iso3, "/", row$year)
+        expected <- prod$production_mt[match]
+        if (abs(expected - row$production_mt) > 1) {
+            stop("Shock-table production does not match annual network: ", row$crop, "/", row$iso3, "/", row$year)
+        }
+        if (row$shock_total_t > expected + 1e-6) {
+            stop("Applied loss exceeds network production: ", row$crop, "/", row$iso3, "/", row$year)
+        }
+    }
+}
+
+validate_network_year <- function(bundle, crop, year, mode) {
+    prod <- bundle$production[bundle$production$year == year, , drop = FALSE]
+    res <- bundle$reserves[bundle$reserves$year == year, , drop = FALSE]
+    trade <- bundle$trade[bundle$trade$year == year, , drop = FALSE]
+    label <- paste(crop, year)
+    if (!nrow(prod)) stop("No production rows for ", label)
+    out <- setdiff(c(trade$exporter_iso3, trade$importer_iso3), prod$iso3)
+    if (length(out)) stop("Trade countries without production-network rows for ", label, ": ",
+                          paste(sort(unique(out)), collapse = ", "))
+    out <- setdiff(res$iso3, prod$iso3)
+    if (length(out) && mode == "verified") {
+        stop("Stock countries without production-network rows for ", label, ": ",
+             paste(sort(unique(out)), collapse = ", "))
+    }
+    sum(is.na(res$beginning_stocks_mt[match(prod$iso3, res$iso3)]))
 }
 
 build_year_network <- function(bundle, year) {
@@ -97,28 +267,18 @@ build_year_network <- function(bundle, year) {
     )
 }
 
-bundles <- setNames(lapply(crops, read_annual), crops)
-
-prod_gap <- sapply(seq_len(nrow(shocks)), function(i) {
-    row <- shocks[i, ]
-    hit <- bundles[[row$crop]]$production
-    hit <- hit$production_mt[hit$iso3 == row$iso3 & hit$year == row$year]
-    if (!length(hit)) return(Inf)
-    abs(hit[1] - row$production_mt)
-})
-if (any(prod_gap > 1)) stop("Shock-table production does not match the annual network")
-unknown <- setdiff(unique(shocks$iso3), bundles$wheat$production$iso3)
-if (length(unknown)) stop("Shock ISO3 not in the network: ", paste(unknown, collapse = ", "))
+bundles <- setNames(lapply(crops, function(crop) validate_network(read_annual(crop), crop)), crops)
+validate_shock_alignment(shocks, bundles)
 
 run_one <- function(net, dP, alpha, kind) {
     warns <- character()
     result <- withCallingHandlers(
         if (kind == "split") {
-            sim_cascade_split(net, dP, rfrac = alpha, verbose = FALSE)
+            sim_cascade_split(net, dP, rfrac = alpha, tol = split_tol, kmax = split_kmax, verbose = FALSE)
         } else {
             sim_cascade_PTA(
-                net, dP, rfrac = alpha, verbose = FALSE,
-                freeze_empty_reserves = FALSE
+                net, dP, rfrac = alpha, cfrac = pta_cfrac, kmax = pta_kmax,
+                verbose = FALSE, freeze_empty_reserves = FALSE
             )
         },
         warning = function(w) {
@@ -164,6 +324,7 @@ summarize <- function(net, final, dP, alpha, shocked) {
         neg_use = sum(C1_raw < -1 & C0_raw >= -1),
         new_links = as.integer(sum(net$E <= 1e-8 & E1 > 1)),
         reserve_overdraw = isTRUE(any(drawn > R_open + 1e-2)),
+        max_remaining_shortage_mt = max(pmax(final$shortage, 0)),
         iterations = as.integer(final$cascade_iterations),
         converged = isTRUE(final$cascade_converged),
         stringsAsFactors = FALSE
@@ -180,7 +341,17 @@ for (i in seq_len(nrow(pairs))) {
     crop <- pairs$crop[i]
     year <- pairs$year[i]
     block <- shocks[shocks$crop == crop & shocks$year == year, ]
+    missing_stocks <- validate_network_year(bundles[[crop]], crop, year, mode)
+    if (missing_stocks && missing_stock_policy == "error") {
+        stop(crop, " ", year, ": missing beginning stocks for ", missing_stocks,
+             " countries; supply them or explicitly select FSC_MISSING_STOCKS=zero")
+    }
     net <- build_year_network(bundles[[crop]], year)
+    negative_baseline_use <- sum(net$C < -1)
+    if (negative_baseline_use && mode == "verified") {
+        stop("Negative implied baseline domestic use below -1 t for ", crop, " ", year,
+             "; reconcile production and trade before a verified run")
+    }
     dP <- setNames(rep(0, net$nc), net$iso)
     present <- block$iso3 %in% net$iso
     if (!all(present)) stop("Missing country in ", crop, " ", year)
@@ -197,7 +368,11 @@ for (i in seq_len(nrow(pairs))) {
                 allocation_rule = rule$allocation_rule,
                 alpha = alpha,
                 policy_variant = "production_only",
-                shock_source = "flood_shock_table_draft_2026-11-20",
+                shock_source = shock_name,
+                input_mode = mode,
+                missing_beginning_stock_countries = missing_stocks,
+                baseline_negative_use_countries = negative_baseline_use,
+                network_countries = net$nc,
                 n_shocked_countries = nrow(block),
                 shock_y0_mt = sum(block$shock_y0_t),
                 shock_y1_mt = sum(block$shock_y1_t),
@@ -254,91 +429,63 @@ for (i in seq_len(nrow(pairs))) {
 
 summary_df <- do.call(rbind, rows)
 country_df <- do.call(rbind, country_rows)
-edge_df <- if (length(edge_rows)) do.call(rbind, edge_rows) else data.frame()
+edge_df <- if (length(edge_rows)) do.call(rbind, edge_rows) else data.frame(
+    crop = character(), year = integer(), allocation_rule = character(), alpha = numeric(),
+    exporter_iso3 = character(), importer_iso3 = character(), trade_t0_mt = numeric(),
+    trade_t1_mt = numeric(), export_cut_mt = numeric()
+)
+primary <- summary_df[summary_df$allocation_rule == "stock_then_split", , drop = FALSE]
+if (mode == "verified" && any(!primary$converged | primary$neg_production > 0 |
+        primary$neg_reserves > 0 | primary$neg_trade > 0 | primary$neg_use > 0 |
+        primary$new_links > 0 | primary$reserve_overdraw |
+        abs(primary$mass_gap_mt) > split_tol * primary$network_countries + 1e-5)) {
+    stop("Verified run did not pass primary convergence and physical-balance checks; no outputs published")
+}
+if (!dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)) {
+    stop("Cannot create a new FSC_OUTPUT_DIR (existing or not writable)")
+}
 write.csv(summary_df, file.path(out_dir, "flood_shock_summary.csv"), row.names = FALSE)
 write.csv(country_df, file.path(out_dir, "flood_shock_countries.csv"), row.names = FALSE)
 write.csv(edge_df, file.path(out_dir, "flood_shock_edges.csv"), row.names = FALSE)
 write.csv(shocks, file.path(out_dir, "shock_table_used.csv"), row.names = FALSE)
 
-by_rule <- function(rule, alpha) {
-    hit <- summary_df[summary_df$allocation_rule == rule & summary_df$alpha == alpha, ]
-    data.frame(
-        rule = rule, alpha = alpha,
-        production_loss_mt = sum(hit$production_loss_mt),
-        world_loss_mt = sum(hit$world_consumption_loss_mt),
-        direct_loss_mt = sum(hit$direct_consumption_loss_mt),
-        direct_share = sum(hit$direct_consumption_loss_mt) / sum(hit$world_consumption_loss_mt),
-        reserve_draw_mt = sum(hit$reserve_draw_mt),
-        stringsAsFactors = FALSE
-    )
-}
-totals <- rbind(
-    by_rule("stock_then_split", 0), by_rule("stock_then_split", 1),
-    by_rule("modified_pta", 0), by_rule("modified_pta", 1)
+# Do not add tonnes across crops or add independent shock years into a single
+# impact. The country and edge CSVs are diagnostic when a rule did not converge.
+# Only converged, individually labeled cases get substantive estimates here.
+case_lines <- c(
+    "| Crop | Year | Rule | Stock fraction | Status | Production loss (t) | Domestic-use loss (t) | Stocks drawn (t) |",
+    "|---|---:|---|---:|---|---:|---:|---:|"
 )
-crop_lines <- c(
-    "| Crop | Production loss | Split, no stocks, share in shocked countries | Split, stocks open, share of the loss drawn from stocks | Split, stocks open, remaining consumption loss | Modified PTA, no stocks, share in shocked countries |",
-    "|---|---:|---:|---:|---:|---:|"
-)
-for (crop in crops) {
-    no_stock <- summary_df[summary_df$crop == crop & summary_df$allocation_rule == "stock_then_split" & summary_df$alpha == 0, ]
-    stocks <- summary_df[summary_df$crop == crop & summary_df$allocation_rule == "stock_then_split" & summary_df$alpha == 1, ]
-    pta <- summary_df[summary_df$crop == crop & summary_df$allocation_rule == "modified_pta" & summary_df$alpha == 0, ]
-    share <- function(hit) {
-        total <- sum(hit$world_consumption_loss_mt)
-        if (total <= 0) return("n/a")
-        sprintf("%.1f%%", 100 * sum(hit$direct_consumption_loss_mt) / total)
-    }
-    crop_lines <- c(crop_lines, sprintf(
-        "| %s | %.2f | %s | %.1f%% | %.2f | %s |",
-        crop,
-        sum(no_stock$production_loss_mt) / 1e6,
-        share(no_stock),
-        100 * sum(stocks$reserve_draw_mt) / sum(stocks$production_loss_mt),
-        -sum(stocks$net_consumption_change_mt) / 1e6,
-        share(pta)
-    ))
+for (i in seq_len(nrow(summary_df))) {
+    row <- summary_df[i, ]
+    status <- if (row$converged) "Converged" else "Diagnostic only (not converged)"
+    loss <- if (row$converged) sprintf("%.3f", row$world_consumption_loss_mt) else "—"
+    stocks <- if (row$converged) sprintf("%.3f", row$reserve_draw_mt) else "—"
+    case_lines <- c(case_lines, sprintf("| %s | %d | %s | %.0f | %s | %.3f | %s | %s |",
+                                      row$crop, row$year, row$allocation_rule, row$alpha,
+                                      status, row$production_loss_mt, loss, stocks))
 }
-n_ok <- sum(summary_df$converged)
-n_new <- sum(summary_df$new_links)
-n_neg <- sum(summary_df$neg_production + summary_df$neg_reserves + summary_df$neg_trade + summary_df$neg_use)
 note <- c(
-    "# Flood shocks on each year's network",
+    "# Annual flood-shock simulations",
     "",
-    "Draft shock table dated 2026-11-20. Rows for 2015-2024 are provisional and are expected to be replaced. Losses are metric tons. Rice is already milled. The applied shock is shock_total_t, the same-year loss plus the second-year loss from the previous year's floods.",
+    sprintf("Input mode: %s. See run_manifest.json for the actual workbook basename and checksum.", mode),
+    "All quantities are metric tonnes (including CSV columns ending in _mt), not millions of tonnes or kcal. The annual runner does not apply food-composition factors.",
     "",
-    "Each crop-year uses that year's production, trade_mt_net, and USDA beginning stocks. Blank beginning stocks are zero. Imputed stocks are not used. Alpha 0 draws no stocks. Alpha 1 may draw the reported beginning stock. There is no price step and no export ban.",
+    sprintf("Each crop-year uses its own production, trade_mt_net, and reported beginning stocks. Missing-stock policy: %s. Imputed stocks are never used. Stock fraction 0 permits no draws; 1 permits draws from available beginning stocks. No price step or export ban is enabled.", missing_stock_policy),
     "",
-    "Stock-then-split is the primary rule. Modified PTA, with the empty-reserve freeze off, is the sensitivity in which domestic use is defended. The published FSC default is unchanged.",
+    "Stock-then-split is primary. Modified PTA is a sensitivity. No results are pooled across crops, years, or reserve assumptions. Losses in domestic use are model quantities, not household intake.",
     "",
-    sprintf(
-        "Runs: %d. Converged: %d. New bilateral links: %d. Negative quantities: %d. Reserve overdraws: %d. Largest absolute mass gap: %.3f Mt.",
-        nrow(summary_df), n_ok, n_new, n_neg, sum(summary_df$reserve_overdraw),
-        max(abs(summary_df$mass_gap_mt)) / 1e6
-    ),
+    case_lines,
     "",
-    "Figures below are physical availability. They are not household consumption or nutritional outcomes. The share is the part of the consumption decline that sits in the countries hit by the flood. With stocks open, the stock share is the part of the production loss taken from beginning stocks.",
+    "Do not use any nonconverged sensitivity output for estimates, shares, or country rankings. Diagnostic CSV rows carry a convergence flag.",
     "",
-    crop_lines,
-    "",
-    sprintf(
-        "Across all crop-years, with no stocks, stock-then-split puts %.1f%% of the consumption decline in the directly shocked countries. Modified PTA puts %.1f%% there. With beginning stocks open, stock-then-split draws %.2f Mt of a %.2f Mt production loss, and world consumption falls by %.2f Mt.",
-        100 * totals$direct_share[1], 100 * totals$direct_share[3],
-        totals$reserve_draw_mt[2] / 1e6, totals$production_loss_mt[2] / 1e6,
-        -sum(summary_df$net_consumption_change_mt[summary_df$allocation_rule == "stock_then_split" & summary_df$alpha == 1]) / 1e6
-    ),
-    "",
-    "With beginning stocks open, the loss is mostly absorbed by stocks for all three crops, and what remains stays in the flooded countries. With no stocks, rice and maize keep about 90 percent of the decline in the flooded countries. Wheat keeps 76 percent. Wheat in 2010 and 2011 keeps about half, so the claim that the loss mostly stays at home is weaker for wheat when stocks cannot be drawn.",
-    "",
-    sprintf(
-        "Modified PTA with no stocks reached the 50-iteration cap in %d of %d crop-years, so its shares are approximate. The stock-then-split runs all converged and opened no new links. The largest mass gap in the split runs is %.0f tonnes. The larger gap in the line above is from modified PTA.",
-        sum(!summary_df$converged & summary_df$allocation_rule == "modified_pta" & summary_df$alpha == 0),
-        sum(summary_df$allocation_rule == "modified_pta" & summary_df$alpha == 0),
-        max(abs(summary_df$mass_gap_mt[summary_df$allocation_rule == "stock_then_split"]))
-    ),
-    "",
-    "The three rows capped at production are Papua New Guinea 2003 rice and maize, and Turkmenistan 2016 maize. The cap was already in the table.",
+    sprintf("Primary outcomes converged in %d/%d cases. Largest absolute world balance gap in those stock-then-split diagnostics: %.3f tonnes.",
+            sum(primary$converged), nrow(primary), max(abs(primary$mass_gap_mt))),
+    sprintf("Rows marked capped in this workbook: %d. The model does not infer missing cap information.", sum(shocks$capped_at_production)),
     ""
 )
 writeLines(note, file.path(out_dir, "FLOOD_SHOCK_RUNS.md"))
-message("Wrote ", file.path(out_dir, "flood_shock_summary.csv"))
+provenance(c("finalize", mode, shock_path, annual_dir, crop_arg, preflight, out_dir,
+             R.version.string, as.character(utils::packageVersion("dplyr")), missing_stock_policy))
+unlink(preflight)
+message("Wrote ", file.path(out_dir, "run_manifest.json"))

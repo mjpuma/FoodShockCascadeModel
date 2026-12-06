@@ -4,7 +4,7 @@
 
 # Food Shock Cascade Model
 
-The Food Shock Cascade (FSC) model simulates how agricultural production shocks and export restrictions propagate through country-level trade networks, one crop at a time. A production loss or an export ban changes supply. Countries then draw stocks, cut domestic use, and adjust trade along links that already exist. The result is a new pattern of consumption and trade. There are no households, no prices in the cascade, and no substitution between crops.
+The Food Shock Cascade (FSC) model simulates how agricultural production shocks and export restrictions propagate through country-level trade networks, one crop at a time. A production loss or an export ban changes supply. Countries then draw stocks, cut domestic use, and adjust trade along links that already exist. The result is a new pattern of modeled domestic use and trade. Domestic use is not measured dietary intake. There are no households, no prices in the cascade, and no substitution between crops.
 
 FSC began with Puma, Bose, Chon, and Cook, 2015, *Assessing the evolving fragility of the global food system*, Environmental Research Letters, doi:10.1088/1748-9326/10/2/024007. That paper built the country-level wheat and rice trade networks and asked what happens to importers when a block of exporters stops selling. A Python implementation of that model, updated for more recent data, is in [`erl2015/`](erl2015/), and the original 2014–2015 MATLAB scripts are kept unchanged in [`erl2015/original/`](erl2015/original/). See [Lineage](#lineage).
 
@@ -16,27 +16,29 @@ Run every command from the repository root.
 
 ## Quick start
 
-Published R cascade (PTA, scenario 1, half of beginning stocks usable):
+### New annual work: verified input package required
 
-```
-Rscript main/Requirements.R
-Rscript main/main.R 0 1 0.5
-```
+Read the [annual input and provenance guide](docs/annual-inputs-and-provenance.md) before preparing inputs. This workflow runs each crop-year on its own network in **metric tonnes**. Build from the pinned item-level production, trade, stocks and country tables with an explicit conversion review. The [pending review registry](ancillary/conversion_review.pending.csv) identifies open decisions; it does not approve factors. The previously tracked annual package is useful for reproducing earlier work, but it is not a verified conversion release.
 
-The first argument picks the mode: 0 is PTA, 1 is RTA, 2 is stock-then-split. The second is the scenario number and the third is alpha. Results go to `outputs/`. See [How to run a published scenario](#how-to-run-a-published-scenario).
+Install the [annual Python dependencies](requirements-annual.txt) in a Python 3.12 virtual environment and make `dplyr` available to R. Once the reviewed package exists:
 
-Flood run on each year's own network. This needs the draft flood-shock table, which is kept local (see [Data that stays local](#data-that-stays-local)):
-
-```
-FSC_FLOOD_TABLE=/path/to/draft_flood_shock_table.xlsx Rscript main/run_flood_shocks.R
-python3 main/plot_flood_report.py
+```bash
+FSC_FLOOD_TABLE=/path/to/scenario.xlsx \
+FSC_NETWORK_DIR=/path/to/package/annual_networks_2002_2024 \
+FSC_OUTPUT_DIR=/path/to/new-run \
+FSC_RUN_BY="project analysis team" \
+Rscript main/run_flood_shocks.R
 ```
 
-Without the draft table, the placeholder flood comparison runs from tracked files:
+Verified workbooks declare both `unit=metric_tonnes` and the crop-specific `product_form`. Keep the package's input manifest with the run manifest and outputs. An unresolved conversion must be investigated, not rounded, silently omitted, or relabeled to get a verified run. The [guide](docs/annual-inputs-and-provenance.md) gives the exporter command, shock columns, mass versus kcal basis, and publication checklist.
 
-```
-Rscript main/run_allocation_comparison.R
-```
+### Reproduce previous work
+
+These entry points are intentionally separate from the verified annual path:
+
+- **Legacy annual package:** Set `FSC_INPUT_MODE=legacy` explicitly to reproduce or diagnose a run from older annual input files; keep those results separate.
+- **Published kilocalorie scenario:** Install the R packages with `Rscript main/Requirements.R`, then run `Rscript main/main.R 0 1 0.5` for published PTA, scenario 1, with half of beginning stocks usable. See [published scenarios](#how-to-run-a-published-scenario) before rebuilding or overwriting outputs.
+- **Illustrative mean-network comparisons:** `Rscript main/run_allocation_comparison.R` uses placeholder floods and export bans on the fixed 2018–2021 mean network, not calendar-year observations.
 
 Puma et al. 2015 export-ban model, in Python:
 
@@ -195,6 +197,8 @@ Adding mode 2 does not change the PTA or RTA equations, their defaults, or the p
 
 ## How to run a published scenario
 
+This is the archival scenario pathway, not the verified annual input workflow. The bundled processed scenarios are already in kcal; do not apply FoodNutritionDB factors to them again.
+
 Install the R packages once:
 
 ```
@@ -246,10 +250,10 @@ Rscript main/ProcessInputs.R --crop wheat --years 2015:2017 --unit kcal
 | File | Contents |
 |---|---|
 | `ancillary/country_list195_2012to2016.csv` | The 195 countries: FAO code, ISO3, name |
-| `ancillary/cropcommodity_tradelist.csv` | Trade commodities and conversion factors |
-| `ancillary/cropcommodity_prodlist.csv` | Production commodities and conversion factors |
-| `ancillary/cropcommodity_reserveslist.csv` | Reserve commodities and conversion factors |
-| `ancillary/mass_equivalent_factors.csv` | Tonne factors for wheat, maize, and soybean products |
+| `ancillary/cropcommodity_tradelist.csv` | Legacy trade commodities and composition values (kcal per tonne) |
+| `ancillary/cropcommodity_prodlist.csv` | Legacy production commodity composition values |
+| `ancillary/cropcommodity_reserveslist.csv` | Legacy reserve commodity composition values |
+| `ancillary/mass_equivalent_factors.csv` | Legacy mass-equivalent multipliers, not a reviewed conversion registry; see the [annual guide](docs/annual-inputs-and-provenance.md) |
 
 China mainland is FAO 41, ISO3 CHN. Taiwan is FAO 214, ISO3 TWN. They are not combined. Angola is not on the 195-country list.
 
@@ -314,29 +318,25 @@ The placeholder shocks are illustrative, not estimates of historical flood losse
 | US Midwest 2011 | Maize | USA | 10% | 95% |
 | US Midwest 2011 | Wheat | USA | 5% | 95% |
 
-Replace `inputs/placeholder_flood_shocks.csv` with validated flood-loss estimates and rerun:
+To reproduce the illustrative comparison on its original mean network:
 
 ```
 Rscript main/run_allocation_comparison.R
 ```
 
-Each row needs `event_id`, `crop`, `year`, `iso3` or `fao_code`, and either `production_loss_fraction` or `production_loss_mt`. A fraction is a positive share of baseline production. Tonnes are positive losses. `reactive_ban_fraction` is optional and is the sensitivity, not the flood experiment. `shock_source` records provenance. `main/read_flood_shocks.R` rejects an unknown country, a duplicate country inside one event, a fraction outside (0, 1], and a tonne loss above that country's baseline production. Do not treat the current maps as historical results. Do not switch these benchmarks onto the annual networks unless that is an explicit later decision. The annual files remain in the network package.
+Each row needs `event_id`, `crop`, `year`, `iso3` or `fao_code`, and either `production_loss_fraction` or `production_loss_mt`. A fraction is a positive share of baseline production. Tonnes are positive losses. `reactive_ban_fraction` is optional and is the sensitivity, not the flood experiment. `shock_source` records provenance. `main/read_flood_shocks.R` rejects an unknown country, a duplicate country inside one event, a fraction outside (0, 1], and a tonne loss above that country's baseline production. Do not overwrite the tracked placeholder inputs for a new analysis. This benchmark does not produce a verified annual run. Do not treat the current maps as historical results. Do not switch these benchmarks onto the annual networks unless that is an explicit later decision. The annual files remain in the network package.
 
-The observed draft flood-shock table is an Excel workbook with a `shocks` sheet. It is kept local and is not part of this repository. `main/run_flood_shocks.R` reads the path in `FSC_FLOOD_TABLE`, or else the newest file in `data/` that matches `*flood_shock_table*.xlsx`. One row is one crop, country, and calendar year. The applied loss is `shock_total_t`, which already adds the same-year loss and the second-year loss from floods in the previous year. Rice is milled. Three crop-country-years are capped at production: Papua New Guinea 2003 rice and maize, and Turkmenistan 2016 maize. Rows for 2015 to 2024 are a sample of the Sentinel-1 archive and are expected to change. Rows for 2002 to 2014 are not.
+#### Annual workbook runs
 
-```
-Rscript main/run_flood_shocks.R
-```
+Use an explicit workbook with a `shocks` sheet. Each row describes one crop, ISO3 country, and calendar-year loss. The runner applies `shock_total_t` once, including the current-year and carryover components already in the workbook. For rice, the workbook and the package must both be on a milled basis. The workbook, network package and outputs are recorded separately; the model does not infer their provenance from an older filename. See the [workbook dictionary and run commands](docs/annual-inputs-and-provenance.md#4-author-the-shock-workbook-before-running).
 
-That script builds one network for each crop and year from the annual package. It uses reported beginning stocks and treats a blank as zero. It does not use the imputed stock fill, a model price, or an export ban. Alpha is only 0 or 1. Every shocked country in the same crop-year is applied together. Results go to `outputs/flood_shocks/`, which is also kept local. The lead question is whether the consumption loss stays in the directly shocked countries. That is a result to read from the run, not a premise.
+The annual runner applies each crop-year's losses together, with stock-then-split as primary and modified PTA as sensitivity. Alpha is 0 or 1. It uses reported beginning stocks. Missing reports stop a verified run unless a zero-available-stocks assumption is made explicit; no imputed stocks are used. There is no price step or new export ban.
 
-```
-python3 main/plot_flood_report.py
-```
-
-That writes `outputs/flood_shocks/REPORT.md`, a Word copy, and the maps, stock-to-use charts, and trade networks. The 2015 to 2024 rows in the draft table are provisional.
+The historical plotting wrapper `main/plot_flood_report.py` was built around the archived draft and its fixed output paths. Do not use that wrapper to label or claim provenance for a new verified run; work from its actual run manifest and outputs.
 
 ### Network package
+
+The following notes describe the tracked legacy partner package and its conventions. They are not an approval of the historical mass factors, including the bread factor.
 
 `main/export_inputs.py` writes `outputs/export_for_partners/` and `outputs/export_for_partners.zip`. Units are metric tons. Years are 2002 to 2024. Crops are milled rice, wheat, maize, and soybean. `README_FSC_Inputs.md` in that folder is the column-by-column note.
 
@@ -348,22 +348,7 @@ Trade is FAOSTAT export quantity. Self-trade is dropped. Flows outside the 195-c
 
 EU stocks are one USDA row and are shared across the EU-28 member list in `ProcessInputs_funcs.R`, including the United Kingdom. Malta is in the 195 and is not in that member list.
 
-Rebuild:
-
-```
-python3 main/export_inputs.py
-```
-
-Or pass new FAOSTAT paths after a bulk refresh:
-
-```
-python3 main/export_inputs.py \
-  --production /path/to/Production_Crops_Livestock_E_All_Data_(Normalized).csv \
-  --trade /path/to/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv \
-  --psd /path/to/psd_alldata.csv
-```
-
-`main/export_inputs.R` is a thin wrapper around the same Python script. Run it from the repository root.
+See the [exact-path build command](docs/annual-inputs-and-provenance.md#3-build-an-annual-package) for a reviewed annual release. Running the exporter without `--conversion-review` is the legacy path. Keep raw snapshots and crosswalks pinned; do not overwrite or promote a tracked historical package. `main/export_inputs.R` is a thin wrapper around the same Python script.
 
 ### Benchmark and figures
 
@@ -464,10 +449,10 @@ Network summaries at the start and the end of the run:
 | `main/FSC_sim_funcs.R` | `sim_cascade_PTA`, `sim_cascade_RTA`, and `sim_cascade_split`. |
 | `main/FSC_component_funcs.R` | Supply, shortage, reserve draw, trade update, export bans. |
 | `main/fetch_faostat_bulk.py` | Downloads FAOSTAT production and trade through at least 2024. |
-| `main/export_inputs.py` | Writes the metric-ton package for 2002 to 2024. |
+| `main/export_inputs.py` | Builds the annual metric-ton package from item-level inputs and writes its provenance manifest. |
 | `main/run_flood_benchmarks.R` | Export-ban and placeholder-flood grid. Writes `outputs/flood_benchmarks/`. |
 | `main/run_allocation_comparison.R` | Same baseline under modified PTA, published PTA, and RTA. |
-| `main/run_flood_shocks.R` | Draft flood table on each year's network. Stock-then-split and modified PTA. |
+| `main/run_flood_shocks.R` | Runs a shock workbook on each year's network and writes a separate run manifest. Stock-then-split and modified PTA. |
 | `main/plot_flood_report.py` | Maps, stock-to-use, trade networks, and the flood report. |
 | `main/export_figure_cases.R` | Country and edge results for the figures. |
 | `main/plot_report_figures.py` | Maps and charts, and `outputs/flood_benchmarks/REPORT.md`. |
@@ -538,8 +523,8 @@ python ../FoodNutritionDB/scripts/report_model_energy.py fsc \
   --mass-column consumption_loss_mt
 ```
 
-The cascade remains in tonnes; rice is already milled. A domestic-use equivalent is not a dietary estimate.
+For these outputs, the cascade ran in tonnes and rice was already milled. Reporting converts selected results afterward. A domestic-use equivalent is not a dietary estimate, and food kcal per tonne is not a primary-crop extraction multiplier.
 
 The [wheat extraction pilot](https://github.com/mjpuma/FoodNutritionDB/blob/692edd8b22c38f5e819c949e3637a179b3f1e634/docs/benchmarks/wheat-extraction/README.md) also checks a pre-run conversion on the 2020 wheat network. Four paired stock-then-split scenarios in tonnes and kcal agree after scaling the tolerance and converting back. This test does not change the annual runner, approve the bread coefficient, or simulate a bakery disruption.
 
-See [Research Model Connections](https://mjpuma.github.io/model-connections.html) for the cross-project map.
+See the [annual input and provenance guide](docs/annual-inputs-and-provenance.md) for the distinction among reviewed mass conversions, the archived kcal inputs, and optional post-run reporting. See [Research Model Connections](https://mjpuma.github.io/model-connections.html) for the cross-project map.

@@ -22,9 +22,18 @@ import argparse
 import os
 import zipfile
 from pathlib import Path
+import platform
 
 import numpy as np
 import pandas as pd
+
+# The same module is importable both as a script and via Python's main package.
+if __package__:
+    from .conversion_contract import (ContractError, check_source_stability, reject_blocked,
+                                      source_digests, validate_review, write_manifest)
+else:
+    from conversion_contract import (ContractError, check_source_stability, reject_blocked,
+                                     source_digests, validate_review, write_manifest)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -180,13 +189,15 @@ def faostat_default(filename, legacy):
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--production", type=Path, default=faostat_default("Production_Crops_Livestock_E_All_Data_(Normalized).csv", ROOT / "inputs/Production_Crops_Livestock_E_All_Data_(Normalized).csv"))
-    p.add_argument("--trade", type=Path, default=faostat_default("Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv", ROOT.parent / "FoodTradeNetwork/inputs/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv"))
-    p.add_argument("--psd", type=Path, default=Path("/Users/mjp38/GitHub/sheaf-model/data/usda_psd/psd_alldata.csv"))
-    p.add_argument("--country-table", type=Path, default=Path("/Users/mjp38/GitHub/sheaf-model/data/faostat_network/country_conversion_table.csv"))
+    p.add_argument("--production", type=Path)
+    p.add_argument("--trade", type=Path)
+    p.add_argument("--psd", type=Path)
+    p.add_argument("--country-table", type=Path)
     p.add_argument("--fsc-countries", type=Path, default=ROOT / "ancillary/country_list195_2012to2016.csv")
     p.add_argument("--factors", type=Path, default=ROOT / "ancillary/mass_equivalent_factors.csv")
-    p.add_argument("--out", type=Path, default=ROOT / "outputs/export_for_partners")
+    p.add_argument("--out", "--out-dir", dest="out", type=Path, default=ROOT / "outputs/export_for_partners")
+    p.add_argument("--conversion-review", type=Path,
+                   help="Vetted conversion registry CSV. Without this, the package is labeled legacy.")
     p.add_argument("--zip", type=Path, default=ROOT / "outputs/export_for_partners.zip")
     p.add_argument("--year-start", type=int, default=YEAR_START)
     p.add_argument("--year-end", type=int, default=YEAR_END)
@@ -194,7 +205,22 @@ def parse_args():
     p.add_argument("--baseline-end", type=int, default=BASELINE_END)
     p.add_argument("--net-reexports", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--self-test", action="store_true", help="Run the in-script checks and exit.")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.conversion_review is not None and not args.self_test:
+        required_paths = ("production", "trade", "psd", "country_table")
+        if missing := [f"--{arg.replace('_', '-')}" for arg in required_paths if getattr(args, arg) is None]:
+            p.error("a reviewed build requires explicit source paths: " + ", ".join(missing))
+    if args.production is None:
+        name = "Production_Crops_Livestock_E_All_Data_(Normalized).csv"
+        args.production = faostat_default(name, ROOT / "inputs" / name)
+    if args.trade is None:
+        name = "Trade_DetailedTradeMatrix_E_All_Data_(Normalized).csv"
+        args.trade = faostat_default(name, ROOT.parent / "FoodTradeNetwork" / "inputs" / name)
+    if args.psd is None:
+        args.psd = Path("/Users/mjp38/GitHub/sheaf-model/data/usda_psd/psd_alldata.csv")
+    if args.country_table is None:
+        args.country_table = Path("/Users/mjp38/GitHub/sheaf-model/data/faostat_network/country_conversion_table.csv")
+    return args
 
 
 def is_aggregate(code):
@@ -394,31 +420,67 @@ def split_all_edges(edges, share_map):
     return edges
 
 
-def read_production(path, factors, crop_of, year_start, year_end, log):
+def require_integer_columns(chunk, keys, source):
+    """Reject malformed normalized FAOSTAT/PSD keys instead of silently losing them in joins."""
+    for key in keys:
+        values = pd.to_numeric(chunk[key], errors="coerce")
+        if not np.isfinite(values).all() or (values % 1 != 0).any() or (values.abs() > 2**31 - 1).any():
+            raise ContractError(f"Invalid integer key {key!r} in reviewed {source}")
+        chunk[key] = values.astype("int64")
+    return chunk
+
+
+def require_unique_raw_keys(chunk, columns, seen, source):
+    # Keep item-level keys until the same source has been fully read. Checking
+    # only one pandas chunk would let duplicates inflate quantities silently.
+    for key in chunk[columns].itertuples(index=False, name=None):
+        if key in seen:
+            raise ContractError(f"Duplicate item-level key in reviewed {source}: {key}")
+        seen.add(key)
+
+
+def read_production(path, factors, crop_of, year_start, year_end, log, review=None, audit=None):
     primary = set(PRIMARY_ITEM.values())
+    seen = set() if review is not None else None
     pieces = []
     years_seen = {crop: set() for crop in PRIMARY_ITEM}
     units = set()
     usecols = ["Area Code", "Item Code", "Element", "Year", "Unit", "Value"]
-    for chunk in pd.read_csv(path, usecols=usecols, encoding="latin-1", chunksize=1_000_000):
-        chunk = chunk[chunk["Element"] == "Production"]
-        chunk = chunk[chunk["Item Code"].isin(primary)]
-        chunk = chunk[chunk["Year"].between(year_start, year_end)]
-        if chunk.empty:
-            continue
-        units.update(str(u) for u in chunk["Unit"].dropna().unique())
-        scale = chunk["Unit"].map(unit_to_tonnes)
-        if scale.isna().any():
-            bad = sorted(set(chunk.loc[scale.isna(), "Unit"].astype(str)))
-            raise SystemExit(f"Unrecognised production unit: {bad}")
-        chunk = chunk.copy()
-        chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(PRIMARY_FACTOR_BY_ITEM)
-        chunk["crop"] = chunk["Item Code"].map(PRIMARY_CROP_BY_ITEM)
-        chunk["fao"] = chunk["Area Code"].astype(int)
-        chunk["year"] = chunk["Year"].astype(int)
-        for crop, years in chunk.groupby("crop")["year"]:
-            years_seen[crop].update(int(y) for y in years.unique())
-        pieces.append(chunk[["crop", "fao", "year", "mt"]])
+    with pd.read_csv(path, usecols=usecols, encoding="latin-1", chunksize=1_000_000) as chunks:
+        for chunk in chunks:
+            chunk = chunk[chunk["Element"] == "Production"]
+            if review is not None:
+                chunk = require_integer_columns(chunk.copy(), ["Item Code", "Year"], "production")
+            chunk = chunk[chunk["Item Code"].isin(primary)]
+            chunk = chunk[chunk["Year"].between(year_start, year_end)]
+            if chunk.empty:
+                continue
+            if review is not None:
+                chunk = require_integer_columns(chunk.copy(), ["Area Code"], "production")
+                require_unique_raw_keys(chunk, ["Area Code", "Year", "Item Code"], seen, "production")
+                chunk["Value"] = pd.to_numeric(chunk["Value"], errors="coerce")
+                if not np.isfinite(chunk["Value"]).all() or (chunk["Value"] < 0).any():
+                    raise ContractError("Reviewed production contains a missing, non-finite or negative quantity")
+                positive = chunk.loc[chunk["Value"] > 0, "Item Code"]
+                reject_blocked(positive, review, "production")
+                record_observed(audit, "production", positive)
+                # A blocked zero has no conversion to apply. Retaining the row
+                # would claim coverage for an item we cannot convert.
+                chunk = chunk[chunk["Item Code"].map(lambda item: review[int(item)].status == "vetted")]
+            units.update(str(u) for u in chunk["Unit"].dropna().unique())
+            scale = chunk["Unit"].map(unit_to_tonnes)
+            if scale.isna().any():
+                bad = sorted(set(chunk.loc[scale.isna(), "Unit"].astype(str)))
+                raise SystemExit(f"Unrecognised production unit: {bad}")
+            chunk = chunk.copy()
+            chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(PRIMARY_FACTOR_BY_ITEM)
+            chunk["crop"] = chunk["Item Code"].map(PRIMARY_CROP_BY_ITEM)
+            chunk["fao"] = chunk["Area Code"].astype(int)
+            chunk["year"] = chunk["Year"].astype(int)
+            for crop, years in chunk.groupby("crop")["year"]:
+                years_seen[crop].update(int(y) for y in years.unique())
+            if not chunk.empty:
+                pieces.append(chunk[["crop", "fao", "year", "mt"]])
     if not pieces:
         raise SystemExit(f"No production rows in {path}")
     prod = pd.concat(pieces, ignore_index=True)
@@ -432,8 +494,20 @@ PRIMARY_CROP_BY_ITEM = {item: crop for crop, item in PRIMARY_ITEM.items()}
 PRIMARY_FACTOR_BY_ITEM = {PRIMARY_ITEM[crop]: PRIMARY_FACTOR[crop] for crop in PRIMARY_ITEM}
 
 
-def read_trade(path, factors, crop_of, year_start, year_end, log):
-    items = set(factors)
+def record_observed(audit, stream, items):
+    """Count positive item rows before aggregation and intentional exclusions."""
+    if audit is not None:
+        counters = audit.setdefault(stream, {})
+        for item, count in items.value_counts().items():
+            code = str(int(item))
+            counters[code] = counters.get(code, 0) + int(count)
+
+
+def read_trade(path, factors, crop_of, year_start, year_end, log, review=None, audit=None):
+    # Include zero/omitted items in the review gate, not in the numeric model.
+    # Otherwise a known but unvetted conversion could be silently filtered.
+    items = set(factors if review is None else review)
+    seen = set() if review is not None else None
     usecols = [
         "Reporter Country Code", "Partner Country Code", "Item Code",
         "Element", "Year", "Unit", "Value",
@@ -442,41 +516,56 @@ def read_trade(path, factors, crop_of, year_start, year_end, log):
     years_seen = {crop: set() for crop in PRIMARY_ITEM}
     dropped_aggregate_mt = 0.0
     n_raw = 0
-    for i, chunk in enumerate(pd.read_csv(path, usecols=usecols, encoding="latin-1", chunksize=1_000_000), start=1):
-        element = chunk["Element"].astype(str).str.strip().str.casefold()
-        chunk = chunk[element == "export quantity"]
-        chunk = chunk[chunk["Item Code"].isin(items)]
-        chunk = chunk[chunk["Year"].between(year_start, year_end)]
-        chunk = chunk[np.isfinite(chunk["Value"]) & (chunk["Value"] > 0)]
-        if chunk.empty:
-            if i % 10 == 0:
-                print(f"  trade chunk {i}", flush=True)
-            continue
-        scale = chunk["Unit"].map(unit_to_tonnes)
-        if scale.isna().any():
-            bad = sorted(set(chunk.loc[scale.isna(), "Unit"].astype(str)))
-            raise SystemExit(f"Unrecognised trade unit: {bad}")
-        chunk = chunk.copy()
-        chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(factors)
-        chunk["crop"] = chunk["Item Code"].map(crop_of)
-        chunk["reporter"] = pd.to_numeric(chunk["Reporter Country Code"], errors="coerce")
-        chunk["partner"] = pd.to_numeric(chunk["Partner Country Code"], errors="coerce")
-        chunk = chunk.dropna(subset=["reporter", "partner"])
-        chunk["reporter"] = chunk["reporter"].astype(int)
-        chunk["partner"] = chunk["partner"].astype(int)
-        chunk["year"] = chunk["Year"].astype(int)
-        agg = chunk["reporter"].map(is_aggregate) | chunk["partner"].map(is_aggregate)
-        dropped_aggregate_mt += float(chunk.loc[agg, "mt"].sum())
-        chunk = chunk.loc[~agg]
-        if chunk.empty:
-            continue
-        n_raw += len(chunk)
-        for crop, years in chunk.groupby("crop")["year"]:
-            years_seen[crop].update(int(y) for y in years.unique())
-        g = chunk.groupby(["crop", "year", "reporter", "partner"], as_index=False)["mt"].sum()
-        pieces.append(g)
-        if i % 5 == 0:
-            print(f"  trade chunk {i}, kept item-rows {n_raw}", flush=True)
+    with pd.read_csv(path, usecols=usecols, encoding="latin-1", chunksize=1_000_000) as chunks:
+        for i, chunk in enumerate(chunks, start=1):
+            element = chunk["Element"].astype(str).str.strip().str.casefold()
+            chunk = chunk[element == "export quantity"]
+            if review is not None:
+                chunk = require_integer_columns(chunk.copy(), ["Item Code", "Year"], "bilateral trade")
+            chunk = chunk[chunk["Item Code"].isin(items)]
+            chunk = chunk[chunk["Year"].between(year_start, year_end)]
+            if review is not None:
+                chunk = require_integer_columns(chunk.copy(), ["Reporter Country Code", "Partner Country Code"],
+                                                "bilateral trade")
+                require_unique_raw_keys(chunk, ["Reporter Country Code", "Partner Country Code", "Year", "Item Code"],
+                                        seen, "bilateral trade")
+                chunk["Value"] = pd.to_numeric(chunk["Value"], errors="coerce")
+                if not np.isfinite(chunk["Value"]).all() or (chunk["Value"] < 0).any():
+                    raise ContractError("Reviewed bilateral trade contains a missing, non-finite or negative quantity")
+            chunk = chunk[np.isfinite(chunk["Value"]) & (chunk["Value"] > 0)]
+            if review is not None:
+                reject_blocked(chunk["Item Code"], review, "bilateral trade")
+                record_observed(audit, "bilateral_trade", chunk["Item Code"])
+                chunk = chunk[chunk["Item Code"].map(lambda item: review[int(item)].status == "vetted")]
+            if chunk.empty:
+                if i % 10 == 0:
+                    print(f"  trade chunk {i}", flush=True)
+                continue
+            scale = chunk["Unit"].map(unit_to_tonnes)
+            if scale.isna().any():
+                bad = sorted(set(chunk.loc[scale.isna(), "Unit"].astype(str)))
+                raise SystemExit(f"Unrecognised trade unit: {bad}")
+            chunk = chunk.copy()
+            chunk["mt"] = chunk["Value"].astype(float) * scale * chunk["Item Code"].map(factors)
+            chunk["crop"] = chunk["Item Code"].map(crop_of)
+            chunk["reporter"] = pd.to_numeric(chunk["Reporter Country Code"], errors="coerce")
+            chunk["partner"] = pd.to_numeric(chunk["Partner Country Code"], errors="coerce")
+            chunk = chunk.dropna(subset=["reporter", "partner"])
+            chunk["reporter"] = chunk["reporter"].astype(int)
+            chunk["partner"] = chunk["partner"].astype(int)
+            chunk["year"] = chunk["Year"].astype(int)
+            agg = chunk["reporter"].map(is_aggregate) | chunk["partner"].map(is_aggregate)
+            dropped_aggregate_mt += float(chunk.loc[agg, "mt"].sum())
+            chunk = chunk.loc[~agg]
+            if chunk.empty:
+                continue
+            n_raw += len(chunk)
+            for crop, years in chunk.groupby("crop")["year"]:
+                years_seen[crop].update(int(y) for y in years.unique())
+            g = chunk.groupby(["crop", "year", "reporter", "partner"], as_index=False)["mt"].sum()
+            pieces.append(g)
+            if i % 5 == 0:
+                print(f"  trade chunk {i}, kept item-rows {n_raw}", flush=True)
     if not pieces:
         edges = pd.DataFrame(columns=["crop", "year", "reporter", "partner", "mt"])
     else:
@@ -544,30 +633,39 @@ def net_reexports(edges, enabled, log):
     return edges
 
 
-def read_psd(path, year_start, year_end, name_to_iso, code_to_iso, log):
+def read_psd(path, year_start, year_end, name_to_iso, code_to_iso, log, strict=False):
     usecols = [
         "Commodity_Description", "Country_Code", "Country_Name",
         "Market_Year", "Attribute_Description", "Unit_Description", "Value",
     ]
     pieces = []
-    for chunk in pd.read_csv(path, usecols=usecols, chunksize=800_000):
-        chunk = chunk[chunk["Commodity_Description"].isin(PSD_COMMODITY)]
-        chunk = chunk[chunk["Attribute_Description"].isin(PSD_ATTRIBUTES)]
-        chunk = chunk[chunk["Market_Year"].between(year_start, year_end)]
-        if chunk.empty:
-            continue
-        scale = chunk["Unit_Description"].map(unit_to_tonnes)
-        if scale.isna().any():
-            bad = sorted(set(chunk.loc[scale.isna(), "Unit_Description"].astype(str)))
-            raise SystemExit(f"Unrecognised PSD unit: {bad}")
-        chunk = chunk.copy()
-        chunk["mt"] = chunk["Value"].astype(float) * scale
-        chunk["crop"] = chunk["Commodity_Description"].map(PSD_COMMODITY)
-        chunk["year"] = chunk["Market_Year"].astype(int)
-        chunk["attribute"] = chunk["Attribute_Description"]
-        chunk["psd_name"] = chunk["Country_Name"].astype(str)
-        chunk["psd_code"] = chunk["Country_Code"].astype(str)
-        pieces.append(chunk[["crop", "year", "attribute", "psd_name", "psd_code", "mt"]])
+    with pd.read_csv(path, usecols=usecols, chunksize=800_000) as chunks:
+        for chunk in chunks:
+            chunk = chunk[chunk["Commodity_Description"].isin(PSD_COMMODITY)]
+            chunk = chunk[chunk["Attribute_Description"].isin(PSD_ATTRIBUTES)]
+            if strict:
+                chunk = require_integer_columns(chunk.copy(), ["Market_Year"], "USDA PSD")
+            chunk = chunk[chunk["Market_Year"].between(year_start, year_end)]
+            if chunk.empty:
+                continue
+            scale = chunk["Unit_Description"].map(unit_to_tonnes)
+            if scale.isna().any():
+                bad = sorted(set(chunk.loc[scale.isna(), "Unit_Description"].astype(str)))
+                raise SystemExit(f"Unrecognised PSD unit: {bad}")
+            chunk = chunk.copy()
+            if strict:
+                if not (scale == 1000.0).all():
+                    raise ContractError("Reviewed USDA PSD inputs must use 1000 metric tonnes")
+                chunk["Value"] = pd.to_numeric(chunk["Value"], errors="coerce")
+                if not np.isfinite(chunk["Value"]).all() or (chunk["Value"] < 0).any():
+                    raise ContractError("Reviewed USDA PSD contains a missing, non-finite or negative quantity")
+            chunk["mt"] = chunk["Value"].astype(float) * scale
+            chunk["crop"] = chunk["Commodity_Description"].map(PSD_COMMODITY)
+            chunk["year"] = chunk["Market_Year"].astype(int)
+            chunk["attribute"] = chunk["Attribute_Description"]
+            chunk["psd_name"] = chunk["Country_Name"].astype(str)
+            chunk["psd_code"] = chunk["Country_Code"].astype(str)
+            pieces.append(chunk[["crop", "year", "attribute", "psd_name", "psd_code", "mt"]])
     if not pieces:
         raise SystemExit(f"No PSD rows in {path}")
     raw = pd.concat(pieces, ignore_index=True)
@@ -836,9 +934,16 @@ Metric tons. Rice is milled equivalent. Country keys are ISO3. The panel is the
 195-country FSC list (`ancillary/country_list195_2012to2016.csv`).
 
 This package was built by `main/export_inputs.py`. Agrimate / sheaf-model
-was read and not modified.
+was read and not modified. See `inputs_manifest.json` for source hashes,
+effective factors, reviewed exclusions and the status of this build. The
+`verified` status records a machine check against a supplied review; it does
+not independently approve the review's scientific assumptions.
 
 ## Units
+
+This table describes the legacy basis and typical factors. In a reviewed
+build, the exact factors used and any intentional exclusions are recorded
+in `inputs_manifest.json`.
 
 | Crop | Production | Trade | USDA PSD stocks |
 |---|---|---|---|
@@ -917,7 +1022,7 @@ Blocked FAOSTAT years in this build: {blocked_years if blocked_years else "none"
 ## Rebuild
 
 ```bash
-Rscript main/export_inputs.R \\
+python3 main/export_inputs.py \\
   --production /path/to/Production_....csv \\
   --trade /path/to/Trade_DetailedTradeMatrix_....csv \\
   --psd /path/to/psd_alldata.csv
@@ -1002,18 +1107,41 @@ def main():
         if not path.exists():
             raise SystemExit(f"Missing {label}: {path}")
 
+    source_paths = {
+        "faostat_production": args.production, "faostat_bilateral_trade": args.trade,
+        "usda_psd": args.psd, "country_crosswalk": args.country_table,
+        "fsc_country_panel": args.fsc_countries, "mass_factor_table": args.factors,
+        "exporter": Path(__file__), "contract_code": Path(__file__).with_name("conversion_contract.py"),
+    }
+    review = None
+    if args.conversion_review is not None:
+        source_paths["conversion_review"] = args.conversion_review
+        if args.year_start > args.year_end or args.baseline_start > args.baseline_end:
+            raise ContractError("Invalid year range in reviewed build")
+        if args.out.exists() and (not args.out.is_dir() or any(args.out.iterdir())):
+            raise ContractError("A reviewed build requires a new or empty output directory")
+        if args.zip.resolve().is_relative_to(args.out.resolve()):
+            raise ContractError("Place --zip outside the output directory")
+    if any(args.zip.resolve() == src.resolve() for src in source_paths.values()):
+        raise ContractError("The archive destination cannot overwrite a build input")
+    source_records, source_stats = source_digests(source_paths)
+    factors, crop_of = load_trade_factors(args.factors)
+    if args.conversion_review is not None:
+        review = validate_review(args.factors, args.conversion_review, factors, crop_of,
+                                 PRIMARY_FACTOR_BY_ITEM, PRIMARY_CROP_BY_ITEM)
+    audit = {}
     log = []
+    log.append("Conversion review: " + ("validated for this scope" if review is not None else "legacy, not reviewed"))
     print("Loading countries", flush=True)
     lookup, fao_to_iso, name_to_iso, code_to_iso, eu_iso = load_countries(
         args.fsc_countries, args.country_table
     )
-    factors, crop_of = load_trade_factors(args.factors)
     log.append(f"Countries in the lookup: {len(lookup)}")
     log.append(f"Re-export netting: {bool(args.net_reexports)}")
 
     print("Reading production", flush=True)
     prod, years_prod = read_production(
-        args.production, factors, crop_of, args.year_start, args.year_end, log
+        args.production, factors, crop_of, args.year_start, args.year_end, log, review, audit
     )
     share_map = shares_by_crop(prod, log)
     prod = split_all_production(prod, share_map)
@@ -1023,14 +1151,15 @@ def main():
 
     print("Reading trade (chunked)", flush=True)
     edges, years_trade = read_trade(
-        args.trade, factors, crop_of, args.year_start, args.year_end, log
+        args.trade, factors, crop_of, args.year_start, args.year_end, log, review, audit
     )
     edges = split_all_edges(edges, share_map)
     edges = map_edges(edges, fao_to_iso, log)
     trade = net_reexports(edges, args.net_reexports, log)
 
     print("Reading PSD", flush=True)
-    psd = read_psd(args.psd, args.year_start, args.year_end, name_to_iso, code_to_iso, log)
+    psd = read_psd(args.psd, args.year_start, args.year_end, name_to_iso, code_to_iso, log,
+                   strict=review is not None)
     years = list(range(args.year_start, args.year_end + 1))
     print("Building reserves", flush=True)
     reserves = build_reserves(psd, prod_iso, lookup, eu_iso, years, log)
@@ -1041,6 +1170,21 @@ def main():
     coverage = coverage_rows(
         production, reserves, trade, years_prod, years_trade, args.year_start, args.year_end
     )
+
+    if review is not None:
+        # Missing periods are not a zero-flow network. Reserves may include
+        # missing-PSD markers, but their rows must exist for the whole panel.
+        incomplete = coverage[(coverage["status"] != "ok") | (coverage["n_rows"] <= 0)]
+        if len(incomplete):
+            examples = incomplete[["crop", "series", "year"]].head(8).to_dict("records")
+            raise ContractError(f"Reviewed build has {len(incomplete)} incomplete crop/series/year combinations: {examples}")
+        has_stock = set(reserves.loc[reserves["beginning_stocks_mt"].notna(), ["crop", "year"]]
+                        .itertuples(index=False, name=None))
+        missing_stock = sorted({(crop, year) for crop in PRIMARY_ITEM for year in years} - has_stock)
+        if missing_stock:
+            raise ContractError(f"Reviewed build has no reported beginning stocks for these crop/years: {missing_stock[:8]}")
+        if args.out.exists() and any(args.out.iterdir()):
+            raise ContractError("Something wrote to the reviewed output directory during the build")
 
     out = args.out
     out.mkdir(parents=True, exist_ok=True)
@@ -1075,6 +1219,21 @@ def main():
         write_crop_files(trade, folder, tr_stem, trade_cols, y0, y1)
 
     write_readme(out / "README_FSC_Inputs.md", args, log, coverage)
+    check_source_stability(source_paths, source_stats)
+    scope = {name: getattr(args, name) for name in (
+        "year_start", "year_end", "baseline_start", "baseline_end", "net_reexports"
+    )}
+    scope["exporter_runtime"] = {"python": platform.python_version(), "numpy": np.__version__,
+                                 "pandas": pd.__version__}
+    effective = {
+        "primary_production": {str(code): f for code, f in PRIMARY_FACTOR_BY_ITEM.items()
+                               if review is None or review[code].status == "vetted"},
+        "bilateral_trade": {str(code): f for code, f in factors.items()
+                            if review is None or review[code].status == "vetted"},
+        "usda_psd": {"raw_unit": "1000_metric_tonnes", "tonne_factor": 1000,
+                     "commodity_basis": PSD_COMMODITY},
+    }
+    write_manifest(out, annual.glob("*.csv"), source_records, scope, effective, review, audit)
     print("Zipping", flush=True)
     zip_directory(out, args.zip)
     print(f"Wrote {out}")
@@ -1083,4 +1242,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ContractError as exc:
+        raise SystemExit(str(exc)) from exc
