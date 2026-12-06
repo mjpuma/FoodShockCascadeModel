@@ -1,6 +1,10 @@
 # Annual FSC inputs, conversions, and run records
 
+[Repository home](../README.md) · [Scenario design guide](scenario-design.md) · [Model reference](model-reference.md)
+
 This is the input contract for a **new annual Food Shock Cascade run**. It deliberately separates conversion evidence, software verification, and model interpretation. Passing the software checks does not validate a conversion for every product, validate a shock estimate, or establish predictive accuracy.
+
+[Prepare inputs](#1-freeze-the-raw-inputs) · [Review factors](#2-review-the-conversion-direction-and-basis) · [Build](#3-build-an-annual-package) · [Workbook](#4-author-the-shock-workbook-before-running) · [Run and archive](#5-run-and-archive-the-result)
 
 ## Choose the workflow first
 
@@ -8,8 +12,8 @@ This is the input contract for a **new annual Food Shock Cascade run**. It delib
 |---|---|---|
 | Annual cascade, verified mode | Item-level FAOSTAT production and exports, beginning stocks from USDA PSD, a reviewed mass-conversion registry, a hashed annual network package, and an explicit shock workbook. Each crop-year is run in metric tons on one commodity basis. | New simulations with traceable inputs. A qualifying network package must be rebuilt from the item-level snapshot. |
 | Annual cascade, legacy mode | Tracked partner-package networks or another older annual package in metric tons; explicit legacy selection. | Reproducing or diagnosing an earlier result. Not evidence that the aggregate network used reviewed conversions. |
-| Published scenario library | Preprocessed kilocalorie networks and legacy commodity factors. | Reproducing the published scenario pathway. Its kcal inputs are already converted; do not apply FoodNutritionDB factors again. |
-| Mean-network benchmark | Illustrative production losses and export restrictions on the fixed 2018–2021 mean network. | Comparing model allocation rules, not reconstructing a historical event. |
+| [Published scenario library](published-scenarios.md) | Preprocessed kilocalorie networks and legacy commodity factors. | Reproducing the published scenario pathway. Its kcal inputs are already converted; do not apply FoodNutritionDB factors again. |
+| [Mean-network benchmark](legacy-flood-benchmarks.md) | Illustrative production losses and export restrictions on the fixed 2018–2021 mean network. | Comparing model allocation rules, not reconstructing a historical event. |
 
 The annual workbook runner supports wheat, maize, and milled rice. The exporter also produces a soybean network; that does not imply support for soybean in the annual workbook runner. Neither annual mode simulates recipes, mills, bakeries, substitution among crops, prices, or household diets.
 
@@ -158,7 +162,7 @@ Rscript main/run_flood_shocks.R
 
 The default input mode is `verified`. `FSC_MISSING_STOCKS=error` is the default in this mode. If the study explicitly treats absent stock reports as no usable stock, set `FSC_MISSING_STOCKS=zero`; the run records the policy and missing-stock counts. This is a scenario assumption, not evidence that the country's true stock was zero. Verified mode also stops for materially negative baseline domestic use (below −1 t). For an explicit reproduction using legacy inputs, set `FSC_INPUT_MODE=legacy` in the same command and keep those outputs separate; legacy defaults missing stocks to zero. Do not present such a run as a verified conversion analysis. The workbook filename and hashes belong in the manifest; a run must not inherit the name of an earlier draft.
 
-The runner applies all supplied losses for each crop-year together. It compares stock-then-split and modified PTA at reserve availability 0 and 1; reserves, if used, are reported beginning stocks only. There is no new ban, price step, or imputed stock scenario. Those assumptions are part of the run definition, not universal FSC defaults.
+The runner applies all supplied losses for each crop-year together. It compares stock-then-split and modified PTA at reserve availability 0 and 1; reserves, if used, are reported beginning stocks only. Each crop-year is independent: modeled reserve draws do not carry over to the next year. There is no new ban, price step, or imputed stock scenario. Those assumptions are part of the run definition, not universal FSC defaults.
 
 Keep `run_manifest.json`, the input manifest, summaries, country and bilateral outputs, and the exact accessible input snapshots together. The run manifest is written last: a folder without it is not a completed archive. It records the workbook basename and hash, package and network hashes, solver code identity, scenario keys and settings, software versions, completion time, diagnostics and output hashes. Check convergence and the recorded accounting diagnostics before any inference; an input can pass structural/provenance checks and still yield a nonconverged scenario. In verified mode a failed primary-run convergence or physical-accounting check stops output publication. The aggregate mass-gap bound allows up to the 1-metric ton stopping tolerance per node (plus a small floating-point allowance); that is a numerical check, not independent validation of input quality. The Markdown report keeps crop-years and reserve/rule scenarios separate. It omits estimates for capped-iteration modified PTA cases; raw sensitivity diagnostics are retained and flagged in CSV. Do not use those diagnostics as results or rankings.
 

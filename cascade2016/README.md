@@ -4,7 +4,7 @@ This folder is the MATLAB (and one Python) code that links the reserves-and-trad
 
 The Dust Bowl simulations are early versions of the study published as Heslin, A., Puma, M.J., Marchand, P., et al. (2020), *Simulating the cascading effects of an extreme agricultural production shock: global implications of a contemporary US Dust Bowl event*, Frontiers in Sustainable Food Systems 4:26, [doi:10.3389/fsufs.2020.00026](https://doi.org/10.3389/fsufs.2020.00026), which used the R model in [`../main/`](../main/).
 
-The files are kept exactly as last saved, as a record of the computations. They are not maintained. For current work use the R model; see the [Lineage](../README.md#lineage) section of the repository README.
+The files are kept exactly as last saved, as a record of the computations. They are not maintained. For current work use the R model; see the [model lineage](../docs/model-reference.md#lineage).
 
 ## The cascade
 
