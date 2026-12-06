@@ -6,8 +6,8 @@ This is the input contract for a **new annual Food Shock Cascade run**. It delib
 
 | Workflow | Inputs and units | Appropriate use |
 |---|---|---|
-| Annual cascade, verified mode | Item-level FAOSTAT production and exports, beginning stocks from USDA PSD, a reviewed mass-conversion registry, a hashed annual network package, and an explicit shock workbook. Each crop-year is run in metric tonnes on one commodity basis. | New simulations with traceable inputs. A qualifying network package must be rebuilt from the item-level snapshot. |
-| Annual cascade, legacy mode | Tracked partner-package networks or another older annual package in metric tonnes; explicit legacy selection. | Reproducing or diagnosing an earlier result. Not evidence that the aggregate network used reviewed conversions. |
+| Annual cascade, verified mode | Item-level FAOSTAT production and exports, beginning stocks from USDA PSD, a reviewed mass-conversion registry, a hashed annual network package, and an explicit shock workbook. Each crop-year is run in metric tons on one commodity basis. | New simulations with traceable inputs. A qualifying network package must be rebuilt from the item-level snapshot. |
+| Annual cascade, legacy mode | Tracked partner-package networks or another older annual package in metric tons; explicit legacy selection. | Reproducing or diagnosing an earlier result. Not evidence that the aggregate network used reviewed conversions. |
 | Published scenario library | Preprocessed kilocalorie networks and legacy commodity factors. | Reproducing the published scenario pathway. Its kcal inputs are already converted; do not apply FoodNutritionDB factors again. |
 | Mean-network benchmark | Illustrative production losses and export restrictions on the fixed 2018–2021 mean network. | Comparing model allocation rules, not reconstructing a historical event. |
 
@@ -33,8 +33,8 @@ Archive the exact FAOSTAT production and bilateral trade snapshots, USDA PSD sto
 | Input | Required meaning |
 |---|---|
 | FAOSTAT production CSV | Crop production by item code, producing country, and calendar year. For the annual path, wheat and maize production are primary grain; paddy rice is converted to the package's milled-rice basis. |
-| FAOSTAT bilateral trade CSV | Positive `Export Quantity` observations by product item, exporting country, importing country, and calendar year. Records with different units must be normalized before applying the commodity conversion. Value-of-trade rows are not tonnes. |
-| USDA PSD CSV | Beginning stocks. The exporter converts PSD thousand metric tonnes to metric tonnes. PSD milled rice is already milled. The existing package joins the PSD market-year number to the same FAOSTAT calendar-year number; report that convention. |
+| FAOSTAT bilateral trade CSV | Positive `Export Quantity` observations by product item, exporting country, importing country, and calendar year. Records with different units must be normalized before applying the commodity conversion. Value-of-trade rows are not metric tons. |
+| USDA PSD CSV | Beginning stocks. The exporter converts PSD thousand metric tons to metric tons. PSD milled rice is already milled. The existing package joins the PSD market-year number to the same FAOSTAT calendar-year number; report that convention. |
 | FSC and source country tables | Country membership and the specific code crosswalk. Use explicit file paths. Keep these tables with the input snapshot even when they have the same names as earlier releases. |
 | Factor table and review registry | The factor table gives effective model multipliers. The review registry records each item's basis, evidence, and review status. A raw item code identifies the source commodity, not a food composition sample. |
 
@@ -42,11 +42,13 @@ Do not commit restricted raw data or a collaborator's workbook. Keep input owner
 
 ## 2. Review the conversion direction and basis
 
+Use the [FoodNutritionDB grain-equivalent registry](https://mjpuma.github.io/FoodNutritionDB/grain-equivalents.html) ([machine-readable JSON](https://github.com/mjpuma/FoodNutritionDB/blob/main/docs/reference/grain_equivalents.json)) to locate and review source-backed mass extraction or conversion factors. Registry records can inform a new FSC review, but FSC only accepts factors covered by the approved, scoped review provided with the input package.
+
 Use an explicit mass ledger:
 
-> target-basis tonnes = source-product tonnes × (target-basis tonnes per source-product tonne)
+> target-basis metric tons = source-product metric tons × (target-basis metric tons per source-product metric ton)
 
-An extraction yield has the opposite direction if it states product per primary crop. At a milling yield of 0.79 tonnes of flour per tonne of wheat, 100 tonnes of flour represent about 126.6 tonnes of gross wheat equivalent, not 79 tonnes. Paddy to milled rice goes in the forward direction; applying that factor again to already-milled rice is an error.
+An extraction yield has the opposite direction if it states product per primary crop. At a milling yield of 0.79 metric tons of flour per metric ton of wheat, 100 metric tons of flour represent about 126.6 metric tons of gross wheat equivalent, not 79 metric tons. Paddy to milled rice goes in the forward direction; applying that factor again to already-milled rice is an error.
 
 For each reviewed item, record the source product, target basis, units and direction, effective factor, primary evidence, assumptions, and scope of applicability. Distinguish:
 
@@ -63,12 +65,12 @@ Start with [`ancillary/conversion_review.pending.csv`](../ancillary/conversion_r
 | `product_form`, `target_basis` | Unambiguous source commodity form and output mass basis, for example paddy rice to milled rice. |
 | `source`, `reason` | Citable evidence or a stable archived source reference, plus scope and rationale for the decision. Required for all rows. |
 | `operation`, `source_rate` | For a vetted row: `identity` with rate 1, `multiply` by a positive rate, or `divide` by a positive rate. An excluded row uses `exclude` and leaves the rate blank. A blocked row may leave both fields blank. |
-| `tonne_factor` | For a vetted row, the effective target-tonnes-per-source-tonne multiplier; it must match the actual exporter and factor table. An excluded row uses zero or blank; a blocked row leaves this blank or records the existing unapproved factor. |
+| `tonne_factor` | For a vetted row, the effective target-metric tons-per-source-metric ton multiplier; it must match the actual exporter and factor table. An excluded row uses zero or blank; a blocked row leaves this blank or records the existing unapproved factor. |
 | `reviewed_by`, `reviewed_on` | Review attribution and ISO date (`YYYY-MM-DD`); required for vetted or excluded rows. Use a project-approved attribution label. |
 
 A required primary production input cannot be excluded. The validator recomputes the multiplier from the declared operation and rate, with tolerance only for documented coefficient rounding. It also checks hard-coded coefficients where they govern the effective conversion. Changing a spreadsheet does not change a hard-coded model factor. The evidence review is still a scientific responsibility; the program checks that it is recorded and internally consistent.
 
-The legacy FSC lookup multiplies bread tonnes by 0.90. The [bread-factor audit](https://github.com/mjpuma/FoodNutritionDB/blob/e8f280ff2a63d6f6fe4653d181010e41c5c3bd47/docs/benchmarks/wheat-extraction/bread-factor-audit.md) found an older 0.9085 bread-per-wheat yield used by the virtual-water code **as a divisor**. A mass-direction mix-up is plausible, not proven. Do not approve either the old multiplier or its proposed replacement by inference alone. Review the exact FAOSTAT product coverage, process basis, and treatment of co-products before using an approved value. Do not omit bread from a wheat network just to get a build to pass; document and justify any change in scope.
+The legacy FSC lookup multiplies bread metric tons by 0.90. The [bread-factor audit](https://github.com/mjpuma/FoodNutritionDB/blob/e8f280ff2a63d6f6fe4653d181010e41c5c3bd47/docs/benchmarks/wheat-extraction/bread-factor-audit.md) found an older 0.9085 bread-per-wheat yield used by the virtual-water code **as a divisor**. A mass-direction mix-up is plausible, not proven. Do not approve either the old multiplier or its proposed replacement by inference alone. Review the exact FAOSTAT product coverage, process basis, and treatment of co-products before using an approved value. Do not omit bread from a wheat network just to get a build to pass; document and justify any change in scope.
 
 FoodNutritionDB provides **food composition** evidence and source identifiers. It is not a substitute for primary-crop mass extraction, co-product allocation, or origin tracing. For example, the bread food-form record gives kcal per unit of bread; it does not identify wheat input per unit of bread. For optional output reporting, pin the exact FoodNutritionDB reference and keep the reported calorie equivalent separate from simulated domestic use. For a new kcal-input experiment, use a consistent mass or energy basis across production, trade, stocks and shock, preserve each product identity up to conversion, and review solver tolerances in the chosen unit. The [single-crop wheat pilot](https://github.com/mjpuma/FoodNutritionDB/blob/692edd8b22c38f5e819c949e3637a179b3f1e634/docs/benchmarks/wheat-extraction/README.md) tested equivalence under a constant unit conversion only. It did not establish a processed-food or cross-crop model.
 
@@ -97,7 +99,7 @@ Keep `inputs_manifest.json` at the package root beside `annual_networks_2002_202
 
 ### Annual network tables
 
-For each crop, the exporter writes separate production, reserves, and bilateral trade CSVs. Legacy headers ending in `_mt` mean **metric tonnes**, not million tonnes.
+For each crop, the exporter writes separate production, reserves, and bilateral trade CSVs. Legacy headers ending in `_mt` mean individual **metric tons (t)**. For presentation only, **MMT** means million metric tons (1 MMT = 1,000,000 t). Neither an `_mt` header nor the schema-v1 JSON token `metric_tonnes` rescales a value.
 
 | Series | Model reads | Interpretation |
 |---|---|---|
@@ -116,17 +118,17 @@ The Excel workbook has a sheet named `shocks`. One row is a single crop, ISO3 co
 | `crop` | Exact annual key: `wheat`, `maize`, or `rice_milled`. |
 | `iso3` | Country ISO3 key in that crop-year network, not a country name or FAO code. |
 | `year` | Integer network year, supported by the package. |
-| `shock_y0_t` | Nonnegative same-year production loss, already on the crop's modeled tonne basis. |
+| `shock_y0_t` | Nonnegative same-year production loss, already on the crop's modeled metric ton basis. |
 | `shock_y1_t` | Nonnegative carryover loss applied in this row's year, on the same basis. |
 | `shock_total_t` | Sum of the two loss components. The runner applies this field once. It must not exceed baseline production. |
-| `production_mt` | The selected annual network's baseline production, metric tonnes. It is a cross-check, not a user override. |
+| `production_mt` | The selected annual network's baseline production, metric tons. It is a cross-check, not a user override. |
 | `capped_at_production` | Boolean flag (`true/false`, `yes/no`, or `1/0`). If true, submitted loss must match submitted production within 0.2 t. Keep the uncapped estimate and procedure outside the solver workbook. |
-| `unit` | Required in verified mode. Every row must explicitly say `metric_tonnes`. |
+| `unit` | Required in verified mode. Prefer `metric_tons`; older workbooks with `metric_tonnes` remain valid. Both labels mean the same unit, with no rescaling. |
 | `product_form` | Required in verified mode: `wheat_grain` for wheat, `maize_grain` for maize, `milled_rice` for `rice_milled`. |
 
 Use literal values on the `shocks` sheet, not Excel formulas or error cells. Duplicate crop/year/ISO3 rows are not allowed. The components must reconcile to the total within 0.2 t, and declared production must match network production within 1 t. The total loss must not exceed either baseline (apart from the solver's floating-point epsilon).
 
-Use milled-rice tonnes for rice losses; if the source is paddy, record the conversion and convert once before loading the workbook. Do not put a wheat-equivalent bakery or flour disruption in a production-shock row by default: converting the units does not identify the point in the supply chain that failed.
+Use milled-rice metric tons for rice losses; if the source is paddy, record the conversion and convert once before loading the workbook. Do not put a wheat-equivalent bakery or flour disruption in a production-shock row by default: converting the units does not identify the point in the supply chain that failed.
 
 ## 5. Run and archive the result
 
@@ -144,7 +146,7 @@ The default input mode is `verified`. `FSC_MISSING_STOCKS=error` is the default 
 
 The runner applies all supplied losses for each crop-year together. It compares stock-then-split and modified PTA at reserve availability 0 and 1; reserves, if used, are reported beginning stocks only. There is no new ban, price step, or imputed stock scenario. Those assumptions are part of the run definition, not universal FSC defaults.
 
-Keep `run_manifest.json`, the input manifest, summaries, country and bilateral outputs, and the exact accessible input snapshots together. The run manifest is written last: a folder without it is not a completed archive. It records the workbook basename and hash, package and network hashes, solver code identity, scenario keys and settings, software versions, completion time, diagnostics and output hashes. Check convergence and the recorded accounting diagnostics before any inference; an input can pass structural/provenance checks and still yield a nonconverged scenario. In verified mode a failed primary-run convergence or physical-accounting check stops output publication. The aggregate mass-gap bound allows up to the 1-tonne stopping tolerance per node (plus a small floating-point allowance); that is a numerical check, not independent validation of input quality. The Markdown report keeps crop-years and reserve/rule scenarios separate. It omits estimates for capped-iteration modified PTA cases; raw sensitivity diagnostics are retained and flagged in CSV. Do not use those diagnostics as results or rankings.
+Keep `run_manifest.json`, the input manifest, summaries, country and bilateral outputs, and the exact accessible input snapshots together. The run manifest is written last: a folder without it is not a completed archive. It records the workbook basename and hash, package and network hashes, solver code identity, scenario keys and settings, software versions, completion time, diagnostics and output hashes. Check convergence and the recorded accounting diagnostics before any inference; an input can pass structural/provenance checks and still yield a nonconverged scenario. In verified mode a failed primary-run convergence or physical-accounting check stops output publication. The aggregate mass-gap bound allows up to the 1-metric ton stopping tolerance per node (plus a small floating-point allowance); that is a numerical check, not independent validation of input quality. The Markdown report keeps crop-years and reserve/rule scenarios separate. It omits estimates for capped-iteration modified PTA cases; raw sensitivity diagnostics are retained and flagged in CSV. Do not use those diagnostics as results or rankings.
 
 ### Publication checklist
 

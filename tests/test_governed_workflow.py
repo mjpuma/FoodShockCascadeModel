@@ -36,7 +36,7 @@ def workbook(path, duplicate=False):
     ws.title = "shocks"
     ws.append(["crop", "iso3", "year", "unit", "product_form", "shock_y0_t", "shock_y1_t", "shock_total_t",
                "production_mt", "capped_at_production"])
-    row = ["wheat", "USA", 2020, "metric_tonnes", "wheat_grain", 500, 100, 600, 100000, False]
+    row = ["wheat", "USA", 2020, "metric_tons", "wheat_grain", 500, 100, 600, 100000, False]
     ws.append(row)
     if duplicate:
         ws.append(row)

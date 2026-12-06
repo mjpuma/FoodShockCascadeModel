@@ -18,7 +18,7 @@ Run every command from the repository root.
 
 ### New annual work: verified input package required
 
-Read the [annual input and provenance guide](docs/annual-inputs-and-provenance.md) before preparing inputs. This workflow runs each crop-year on its own network in **metric tonnes**. Build from the pinned item-level production, trade, stocks and country tables with an explicit conversion review. The [pending review registry](ancillary/conversion_review.pending.csv) identifies open decisions; it does not approve factors. The previously tracked annual package is useful for reproducing earlier work, but it is not a verified conversion release.
+Read the [annual input and provenance guide](docs/annual-inputs-and-provenance.md) before preparing inputs. This workflow runs each crop-year on its own network in **metric tons**. Build from the pinned item-level production, trade, stocks and country tables with an explicit conversion review. The [FoodNutritionDB grain-equivalent registry](https://mjpuma.github.io/FoodNutritionDB/grain-equivalents.html) collects the source evidence; FSC's [pending review registry](ancillary/conversion_review.pending.csv) identifies open decisions. Neither automatically approves a factor for a verified run. The previously tracked annual package is useful for reproducing earlier work, but it is not a verified conversion release.
 
 Install the [annual Python dependencies](requirements-annual.txt) in a Python 3.12 virtual environment and make `dplyr` available to R. Once the reviewed package exists:
 
@@ -30,7 +30,7 @@ FSC_RUN_BY="project analysis team" \
 Rscript main/run_flood_shocks.R
 ```
 
-Verified workbooks declare both `unit=metric_tonnes` and the crop-specific `product_form`. Keep the package's input manifest with the run manifest and outputs. An unresolved conversion must be investigated, not rounded, silently omitted, or relabeled to get a verified run. The [guide](docs/annual-inputs-and-provenance.md) gives the exporter command, shock columns, mass versus kcal basis, and publication checklist.
+Verified workbooks declare `unit=metric_tons` and the crop-specific `product_form`. The older workbook label `metric_tonnes` remains accepted. CSV fields ending in `_mt` are still in individual metric tons (t), not millions. Keep the package's input manifest with the run manifest and outputs. An unresolved conversion must be investigated, not rounded, silently omitted, or relabeled to get a verified run. The [guide](docs/annual-inputs-and-provenance.md) gives the exporter command, shock columns, mass versus kcal basis, and publication checklist.
 
 ### Reproduce previous work
 
@@ -97,7 +97,7 @@ S_i = P_i + imports_i - exports_i - dR_i
 shortage_i = C_i - S_i
 ```
 
-The code stops if shortage is materially negative. That check is there so the books cannot create grain. The tolerance is `1e-8` times the local scale of use or production, which keeps the same test valid in kilocalories and in tonnes.
+The code stops if shortage is materially negative. That check is there so the books cannot create grain. The tolerance is `1e-8` times the local scale of use or production, which keeps the same test valid in kilocalories and in metric tons.
 
 ## Shocks and parameters
 
@@ -191,7 +191,7 @@ export cut_i = s_i * X_i / (X_i + U_i)
 use cut_i    = s_i * U_i / (X_i + U_i)
 ```
 
-where `X_i` is its current exports and `U_i` its current domestic use. The export cut is taken pro rata from its existing export links, so its importers now carry a shortage of their own. The loop repeats until every shortage is below the tolerance. The default tolerance is 1, meaning 1 tonne in the metric-ton flood runs. `main.R` mode 2 works on the kilocalorie scenario library, so it sets the tolerance to one billionth of the largest baseline use instead. Unlike PTA and RTA, this mode does not end by resetting use to supply, so a baseline in which exports already exceed production plus imports is left as it is rather than cut.
+where `X_i` is its current exports and `U_i` its current domestic use. The export cut is taken pro rata from its existing export links, so its importers now carry a shortage of their own. The loop repeats until every shortage is below the tolerance. The default tolerance is 1, meaning 1 metric ton in the metric-ton flood runs. `main.R` mode 2 works on the kilocalorie scenario library, so it sets the tolerance to one billionth of the largest baseline use instead. Unlike PTA and RTA, this mode does not end by resetting use to supply, so a baseline in which exports already exceed production plus imports is left as it is rather than cut.
 
 Adding mode 2 does not change the PTA or RTA equations, their defaults, or the published outputs. The flood section says which runs use each rule.
 
@@ -250,7 +250,7 @@ Rscript main/ProcessInputs.R --crop wheat --years 2015:2017 --unit kcal
 | File | Contents |
 |---|---|
 | `ancillary/country_list195_2012to2016.csv` | The 195 countries: FAO code, ISO3, name |
-| `ancillary/cropcommodity_tradelist.csv` | Legacy trade commodities and composition values (kcal per tonne) |
+| `ancillary/cropcommodity_tradelist.csv` | Legacy trade commodities and composition values (kcal per metric ton) |
 | `ancillary/cropcommodity_prodlist.csv` | Legacy production commodity composition values |
 | `ancillary/cropcommodity_reserveslist.csv` | Legacy reserve commodity composition values |
 | `ancillary/mass_equivalent_factors.csv` | Legacy mass-equivalent multipliers, not a reviewed conversion registry; see the [annual guide](docs/annual-inputs-and-provenance.md) |
@@ -324,7 +324,7 @@ To reproduce the illustrative comparison on its original mean network:
 Rscript main/run_allocation_comparison.R
 ```
 
-Each row needs `event_id`, `crop`, `year`, `iso3` or `fao_code`, and either `production_loss_fraction` or `production_loss_mt`. A fraction is a positive share of baseline production. Tonnes are positive losses. `reactive_ban_fraction` is optional and is the sensitivity, not the flood experiment. `shock_source` records provenance. `main/read_flood_shocks.R` rejects an unknown country, a duplicate country inside one event, a fraction outside (0, 1], and a tonne loss above that country's baseline production. Do not overwrite the tracked placeholder inputs for a new analysis. This benchmark does not produce a verified annual run. Do not treat the current maps as historical results. Do not switch these benchmarks onto the annual networks unless that is an explicit later decision. The annual files remain in the network package.
+Each row needs `event_id`, `crop`, `year`, `iso3` or `fao_code`, and either `production_loss_fraction` or `production_loss_mt`. A fraction is a positive share of baseline production. Metric tons are positive losses. `reactive_ban_fraction` is optional and is the sensitivity, not the flood experiment. `shock_source` records provenance. `main/read_flood_shocks.R` rejects an unknown country, a duplicate country inside one event, a fraction outside (0, 1], and a metric ton loss above that country's baseline production. Do not overwrite the tracked placeholder inputs for a new analysis. This benchmark does not produce a verified annual run. Do not treat the current maps as historical results. Do not switch these benchmarks onto the annual networks unless that is an explicit later decision. The annual files remain in the network package.
 
 #### Annual workbook runs
 
@@ -369,15 +369,15 @@ python3 main/plot_report_figures.py
 
 Figures and `REPORT.md` land in `outputs/flood_benchmarks/`. The figure cases are full-year 95% bans at alpha 0 and alpha 1, for the frozen PTA rule, the reroute PTA rule, and RTA on the headline shocks. The longer model note, with the food-security framing, is `outputs/flood_benchmarks/FSC_model_food_security.docx`.
 
-Headline availability results on the 2018 to 2021 mean, 95% bans:
+Headline availability results on the 2018 to 2021 mean, 95% bans. MMT means million metric tons:
 
 | Shock | Stocks unused, trade frozen | Stocks unused, trade can reroute | Beginning stocks usable |
 |---|---|---|---|
-| Russia wheat | 33.85 Mt (4.44% of world use) | 33.85 Mt (4.44%) | 0.18 Mt (0.02%) |
-| India rice | 13.41 Mt (2.60%) | 13.41 Mt (2.60%) | 0.22 Mt (0.04%) |
-| US maize | 55.86 Mt (4.86%) | 55.86 Mt (4.86%) | 4.02 Mt (0.35%) |
+| Russia wheat | 33.85 MMT (4.44% of world use) | 33.85 MMT (4.44%) | 0.18 MMT (0.02%) |
+| India rice | 13.41 MMT (2.60%) | 13.41 MMT (2.60%) | 0.22 MMT (0.04%) |
+| US maize | 55.86 MMT (4.86%) | 55.86 MMT (4.86%) | 4.02 MMT (0.35%) |
 
-The world total does not change when trade is allowed to reroute. The world total is the grain held back as stocks. Rerouting changes which countries eat less. With trade frozen, an Indian rice ban cuts Gulf use by about 70%. With rerouting, that Gulf loss is about 15%, and the tonnes show up as lower use in other rice exporters.
+The world total does not change when trade is allowed to reroute. The world total is the grain held back as stocks. Rerouting changes which countries eat less. With trade frozen, an Indian rice ban cuts Gulf use by about 70%. With rerouting, that Gulf loss is about 15%, and the metric tons show up as lower use in other rice exporters.
 
 These percentages are shares of that commodity's use. They are not shares of calories or of a household diet.
 
@@ -403,9 +403,9 @@ Rscript main/run_allocation_comparison.R
 
 ### Checks on the flood package
 
-On the files as built: production has 195 countries in every year from 2002 to 2024, no duplicate country-years, and no negative tonnes. Rice production uses the single factor 0.67. Trade files have no self-trade and no negative flows. 2024 production in the package is 798 Mt of wheat, 1,215 Mt of maize, 398 Mt of soybean, and 549 Mt of milled rice. About a quarter of wheat stock rows have no USDA beginning stock. They are flagged, not filled with a silent zero.
+On the files as built: production has 195 countries in every year from 2002 to 2024, no duplicate country-years, and no negative metric tons. Rice production uses the single factor 0.67. Trade files have no self-trade and no negative flows. 2024 production in the package is 798 MMT of wheat, 1,215 MMT of maize, 398 MMT of soybean, and 549 MMT of milled rice. About a quarter of wheat stock rows have no USDA beginning stock. They are flagged, not filled with a silent zero.
 
-Wheat and rice ban runs close the world balance within 1 kt, except the EU-28 wheat ban with trade frozen, where the gap is about 0.37 Mt. Every maize run carries the same gap of about 0.12 Mt. That equals baseline maize use below zero in Slovenia and Luxembourg: their processed-product exports exceed production plus imports. The diagnostic floors that negative use at zero. The cascade does not create the gap, and the outputs are not adjusted to hide it. Rice has the same kind of gap, about 0.65 kt, in Slovenia. Modified PTA often hits the 50-iteration cap when alpha is 0. The world total is stable if the loop continues, and some country totals still move, so a partner ranking from a capped run is approximate.
+Wheat and rice ban runs close the world balance within 1 kt, except the EU-28 wheat ban with trade frozen, where the gap is about 0.37 MMT. Every maize run carries the same gap of about 0.12 MMT. That equals baseline maize use below zero in Slovenia and Luxembourg: their processed-product exports exceed production plus imports. The diagnostic floors that negative use at zero. The cascade does not create the gap, and the outputs are not adjusted to hide it. Rice has the same kind of gap, about 0.65 kt, in Slovenia. Modified PTA often hits the 50-iteration cap when alpha is 0. The world total is stable if the loop continues, and some country totals still move, so a partner ranking from a capped run is approximate.
 
 ```
 Rscript tests/test_fsc_safety.R
@@ -515,6 +515,8 @@ If you use this model, please cite the papers it comes from.
 
 ## FoodNutritionDB energy reporting
 
+Use the [FoodNutritionDB grain-equivalent registry](https://mjpuma.github.io/FoodNutritionDB/grain-equivalents.html) ([machine-readable JSON](https://github.com/mjpuma/FoodNutritionDB/blob/main/docs/reference/grain_equivalents.json)) as the reference for physical grain-equivalent conversions. A registry entry is not automatic authorization: a verified FSC input package still requires a scoped, approved conversion review and its recorded inputs. Mass extraction and kcal composition are separate.
+
 The [FoodNutritionDB reporter](https://github.com/mjpuma/FoodNutritionDB/blob/fe397b5b00f0402e2688efc5798130115d51447d/docs/model-energy-reporting.md#foodshockcascademodel-fsc) adds illustrative kcal equivalents to a separate CSV. From this repository, with FoodNutritionDB checked out alongside it:
 
 ```sh
@@ -523,8 +525,8 @@ python ../FoodNutritionDB/scripts/report_model_energy.py fsc \
   --mass-column consumption_loss_mt
 ```
 
-For these outputs, the cascade ran in tonnes and rice was already milled. Reporting converts selected results afterward. A domestic-use equivalent is not a dietary estimate, and food kcal per tonne is not a primary-crop extraction multiplier.
+For these outputs, the cascade ran in metric tons and rice was already milled. Reporting converts selected results afterward. A domestic-use equivalent is not a dietary estimate, and food kcal per metric ton is not a primary-crop extraction multiplier.
 
-The [wheat extraction pilot](https://github.com/mjpuma/FoodNutritionDB/blob/692edd8b22c38f5e819c949e3637a179b3f1e634/docs/benchmarks/wheat-extraction/README.md) also checks a pre-run conversion on the 2020 wheat network. Four paired stock-then-split scenarios in tonnes and kcal agree after scaling the tolerance and converting back. This test does not change the annual runner, approve the bread coefficient, or simulate a bakery disruption.
+The [wheat extraction pilot](https://github.com/mjpuma/FoodNutritionDB/blob/692edd8b22c38f5e819c949e3637a179b3f1e634/docs/benchmarks/wheat-extraction/README.md) also checks a pre-run conversion on the 2020 wheat network. Four paired stock-then-split scenarios in metric tons and kcal agree after scaling the tolerance and converting back. This test does not change the annual runner, approve the bread coefficient, or simulate a bakery disruption.
 
 See the [annual input and provenance guide](docs/annual-inputs-and-provenance.md) for the distinction among reviewed mass conversions, the archived kcal inputs, and optional post-run reporting. See [Research Model Connections](https://mjpuma.github.io/model-connections.html) for the cross-project map.

@@ -2,7 +2,7 @@
 # From the repository root, see docs and set FSC_FLOOD_TABLE explicitly.
 # FSC_INPUT_MODE=verified (default) requires a verified package manifest.
 # FSC_INPUT_MODE=legacy is an explicit opt-in for reproducing old inputs.
-# Quantities are metric tonnes on the declared commodity basis, never kcal.
+# Quantities are metric tons on the declared commodity basis, never kcal.
 # Primary: stock-then-split. Sensitivity: modified PTA. Alpha is 0 or 1.
 # Missing reported beginning stocks are counted and treated as zero, not imputed.
 
@@ -109,8 +109,8 @@ validate_shocks <- function(shocks, mode) {
     shocks$iso3 <- validate_iso(shocks$iso3, "Shock-table iso3")
     reject_duplicates(shocks, c("crop", "iso3", "year"), "Shock table")
     if ("unit" %in% names(shocks) &&
-        any(is.na(shocks$unit) | shocks$unit != "metric_tonnes")) {
-        stop("Shock-table unit must be metric_tonnes")
+        any(!shocks$unit %in% c("metric_tons", "metric_tonnes"))) {
+        stop("Shock-table unit must be metric_tons (legacy metric_tonnes also accepted)")
     }
     if ("product_form" %in% names(shocks) &&
         any(is.na(shocks$product_form) |
@@ -119,7 +119,7 @@ validate_shocks <- function(shocks, mode) {
     }
     for (field in c("shock_y0_t", "shock_y1_t", "shock_total_t", "production_mt")) {
         shocks[[field]] <- finite_numbers(shocks[[field]], paste("Shock-table", field))
-        if (any(shocks[[field]] < 0)) stop(field, " must be nonnegative metric tonnes")
+        if (any(shocks[[field]] < 0)) stop(field, " must be nonnegative metric tons")
     }
     cap <- tolower(trimws(as.character(shocks$capped_at_production)))
     if (any(!cap %in% c("true", "false", "1", "0", "yes", "no"))) {
@@ -449,7 +449,7 @@ write.csv(country_df, file.path(out_dir, "flood_shock_countries.csv"), row.names
 write.csv(edge_df, file.path(out_dir, "flood_shock_edges.csv"), row.names = FALSE)
 write.csv(shocks, file.path(out_dir, "shock_table_used.csv"), row.names = FALSE)
 
-# Do not add tonnes across crops or add independent shock years into a single
+# Do not add metric tons across crops or add independent shock years into a single
 # impact. The country and edge CSVs are diagnostic when a rule did not converge.
 # Only converged, individually labeled cases get substantive estimates here.
 case_lines <- c(
@@ -469,7 +469,7 @@ note <- c(
     "# Annual flood-shock simulations",
     "",
     sprintf("Input mode: %s. See run_manifest.json for the actual workbook basename and checksum.", mode),
-    "All quantities are metric tonnes (including CSV columns ending in _mt), not millions of tonnes or kcal. The annual runner does not apply food-composition factors.",
+    "All quantities are metric tons (including CSV columns ending in _mt), not million metric tons (MMT) or kcal. The annual runner does not apply food-composition factors.",
     "",
     sprintf("Each crop-year uses its own production, trade_mt_net, and reported beginning stocks. Missing-stock policy: %s. Imputed stocks are never used. Stock fraction 0 permits no draws; 1 permits draws from available beginning stocks. No price step or export ban is enabled.", missing_stock_policy),
     "",
@@ -479,7 +479,7 @@ note <- c(
     "",
     "Do not use any nonconverged sensitivity output for estimates, shares, or country rankings. Diagnostic CSV rows carry a convergence flag.",
     "",
-    sprintf("Primary outcomes converged in %d/%d cases. Largest absolute world balance gap in those stock-then-split diagnostics: %.3f tonnes.",
+    sprintf("Primary outcomes converged in %d/%d cases. Largest absolute world balance gap in those stock-then-split diagnostics: %.3f metric tons.",
             sum(primary$converged), nrow(primary), max(abs(primary$mass_gap_mt))),
     sprintf("Rows marked capped in this workbook: %d. The model does not infer missing cap information.", sum(shocks$capped_at_production)),
     ""

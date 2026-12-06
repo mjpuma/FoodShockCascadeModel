@@ -66,7 +66,7 @@ class AnnualRunner(unittest.TestCase):
         self.trade = self.write_table("bilateral_trade", "exporter_iso3,importer_iso3,year,trade_mt_net\nUSA,CAN,2020,100\n")
         self.manifest = self.root / "inputs_manifest.json"
         self.make_manifest()
-        self.row = ["wheat", "USA", 2020, 90, 10, 100, 1000, False, "metric_tonnes", "wheat_grain"]
+        self.row = ["wheat", "USA", 2020, 90, 10, 100, 1000, False, "metric_tons", "wheat_grain"]
         self.write_book(self.row)
         self.env = {
             **os.environ, "FSC_INPUT_MODE": "verified", "FSC_RUN_BY": "synthetic-test",
@@ -152,6 +152,20 @@ class AnnualRunner(unittest.TestCase):
         digest = sha(p)
         self.assertIn("already exists", self.attempt().stderr)
         self.assertEqual(sha(p), digest)
+
+    def test_legacy_workbook_unit_matches_preferred_unit(self):
+        preferred = self.attempt()
+        self.assertEqual(preferred.returncode, 0, preferred.stdout + preferred.stderr)
+        expected = (self.out / "flood_shock_summary.csv").read_bytes()
+        row = list(self.row)
+        row[8] = "metric_tonnes"
+        self.write_book(row)
+        legacy_out = self.root / "legacy unit"
+        legacy = self.attempt(FSC_OUTPUT_DIR=str(legacy_out))
+        self.assertEqual(legacy.returncode, 0, legacy.stdout + legacy.stderr)
+        self.assertEqual((legacy_out / "flood_shock_summary.csv").read_bytes(), expected)
+        receipt = json.loads((legacy_out / "run_manifest.json").read_text())
+        self.assertEqual(receipt["units"]["shock"], "metric_tonnes")
 
     def test_tampered_network_fails_verified(self):
         with self.production.open("a") as fh:

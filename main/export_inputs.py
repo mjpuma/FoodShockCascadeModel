@@ -572,7 +572,7 @@ def read_trade(path, factors, crop_of, year_start, year_end, log, review=None, a
         edges = pd.concat(pieces, ignore_index=True)
         edges = edges.groupby(["crop", "year", "reporter", "partner"], as_index=False)["mt"].sum()
     log.append(f"Trade edges before country crosswalk: {len(edges)}")
-    log.append(f"Trade tonnes dropped on FAO aggregate areas: {dropped_aggregate_mt:.3f}")
+    log.append(f"Trade mass (metric tons) dropped on FAO aggregate areas: {dropped_aggregate_mt:.3f}")
     return edges, years_seen
 
 
@@ -586,12 +586,12 @@ def map_edges(edges, fao_to_iso, log):
     edges["importer_iso3"] = edges["partner"].map(fao_to_iso)
     missing = edges["exporter_iso3"].isna() | edges["importer_iso3"].isna()
     log.append(
-        f"Trade tonnes dropped because a reporter or partner is outside the FSC list: "
+        f"Trade mass (metric tons) dropped because a reporter or partner is outside the FSC list: "
         f"{float(edges.loc[missing, 'mt'].sum()):.3f}"
     )
     edges = edges.loc[~missing].copy()
     self_trade = edges["exporter_iso3"] == edges["importer_iso3"]
-    log.append(f"Self-trade tonnes dropped: {float(edges.loc[self_trade, 'mt'].sum()):.3f}")
+    log.append(f"Self-trade mass (metric tons) dropped: {float(edges.loc[self_trade, 'mt'].sum()):.3f}")
     edges = edges.loc[~self_trade]
     edges = edges.groupby(["crop", "year", "exporter_iso3", "importer_iso3"], as_index=False)["mt"].sum()
     return edges
@@ -629,7 +629,7 @@ def net_reexports(edges, enabled, log):
     else:
         edges["trade_mt_net"] = edges["trade_mt_reported"]
         log.append("Re-export netting is off. reexport_removed_mt still records the hub residual.")
-    log.append(f"Re-export tonnes recorded: {float(edges['reexport_removed_mt'].sum()):.3f}")
+    log.append(f"Re-export mass (metric tons) recorded: {float(edges['reexport_removed_mt'].sum()):.3f}")
     return edges
 
 
@@ -655,7 +655,7 @@ def read_psd(path, year_start, year_end, name_to_iso, code_to_iso, log, strict=F
             chunk = chunk.copy()
             if strict:
                 if not (scale == 1000.0).all():
-                    raise ContractError("Reviewed USDA PSD inputs must use 1000 metric tonnes")
+                    raise ContractError("Reviewed USDA PSD inputs must use thousands of metric tons (source unit 1000 MT)")
                 chunk["Value"] = pd.to_numeric(chunk["Value"], errors="coerce")
                 if not np.isfinite(chunk["Value"]).all() or (chunk["Value"] < 0).any():
                     raise ContractError("Reviewed USDA PSD contains a missing, non-finite or negative quantity")
@@ -952,8 +952,11 @@ in `inputs_manifest.json`.
 | `maize` | item 56 | grain and flour factors in that table; oil and green maize excluded | `Corn` |
 | `soybean` | item 236 | beans only; oil and cake excluded | `Oilseed, Soybean` |
 
-PSD values are published in 1000 MT and multiplied by 1000. FAOSTAT production
-and export quantity are tonnes. PSD `Market_Year` is the stock year. FAOSTAT
+The USDA PSD source token `1000 MT` means thousands of metric tons; these
+values are multiplied by 1,000, not by one million. FAOSTAT production and
+export quantities are in metric tons. Output `_mt` columns are individual
+metric tons (t), not million metric tons (MMT). PSD `Market_Year` is the stock
+year. FAOSTAT
 `Year` is the calendar year. They are joined on the year number and are not
 shifted to a common marketing year.
 
@@ -983,7 +986,7 @@ row. For a year with no FAO production, member shares are the mean of
 Hubs are HKG, ARE, SGP, NLD, and ITA. For each hub, crop, and year,
 re-exports are `min(exports, imports)`. Each of the hub's export edges is
 scaled by `(exports - re-exports) / exports`. `reexport_removed_mt` is the
-tonnes removed from that edge. The removed flow is not given back to an
+metric tons removed from that edge. The removed flow is not given back to an
 upstream origin. `--net-reexports` (the default) writes the scaled value in
 `trade_mt_net`. `--no-net-reexports` leaves `trade_mt_net` equal to
 `trade_mt_reported` and still fills `reexport_removed_mt`.
