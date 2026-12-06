@@ -539,3 +539,5 @@ python ../FoodNutritionDB/scripts/report_model_energy.py fsc \
 ```
 
 The cascade remains in tonnes; rice is already milled. A domestic-use equivalent is not a dietary estimate.
+
+See [Research Model Connections](https://mjpuma.github.io/model-connections.html) for the cross-project map.
