@@ -51,6 +51,12 @@ prepare_shocked_network <- function(food_net, dP, rfrac) {
 #  rfrac: fraction of actual reserves to use (alpha), clamped to [0, 1]
 #  cfrac: fraction of residual shortage absorbed by domestic use before trade
 #  kmax: maximum number of iterations
+#  shortage_tol: optional stopping rule in tonnes (or the network's unit). NULL,
+#    the default, keeps the published rule: stop when trade stops changing.
+#    That rule can stop while a large shortage is still unresolved, because each
+#    pass absorbs only cfrac of it, and enforce_nonnegative_domestic then closes
+#    the rest in one step. With a number, the loop instead runs until no
+#    country's shortage is at or above shortage_tol.
 
 sim_cascade_PTA <-
   function(food_net,
@@ -60,7 +66,8 @@ sim_cascade_PTA <-
            kmax = 50,
            verbose = TRUE,
            trade_freeze = NULL,
-           freeze_empty_reserves = TRUE) {
+           freeze_empty_reserves = TRUE,
+           shortage_tol = NULL) {
     food_net <- prepare_shocked_network(food_net, dP, rfrac)
     # trade_freeze keeps a policy export cut from being reopened by reallocation.
     # By default, countries with zero usable reserves stay frozen as well.
@@ -95,7 +102,22 @@ sim_cascade_PTA <-
           freeze <- freeze | as.logical(new_food_net$trade_freeze)
       }
       new_food_net <- realloc_trade_prop_link(new_food_net, exp_freeze = freeze)
-      if (isTRUE(all.equal.numeric(food_net$E, new_food_net$E, check.attributes = TRUE))) {
+      if (!is.null(shortage_tol)) {
+        left <- max(pmax(new_food_net$shortage, 0), na.rm = TRUE)
+        if (left < shortage_tol) {
+          food_net <- new_food_net
+          converged <- TRUE
+          break
+        }
+        before <- sum(pmax(food_net$shortage, 0), na.rm = TRUE)
+        after <- sum(pmax(new_food_net$shortage, 0), na.rm = TRUE)
+        if (k > 1L && before - after < 1e-9 * max(before, 1)) {
+          warning("PTA stopped with a remaining shortage that no longer falls", call. = FALSE)
+          food_net <- new_food_net
+          break
+        }
+        if (k == kmax) warning("No equilibrium reached after maximum number of iterations", call. = FALSE)
+      } else if (isTRUE(all.equal.numeric(food_net$E, new_food_net$E, check.attributes = TRUE))) {
         food_net <- new_food_net
         converged <- TRUE
         break

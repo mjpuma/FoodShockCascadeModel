@@ -98,7 +98,7 @@ cut_i = min(gamma * max(shortage_i, 0), max(C_i, 0))
 
 3. Reallocate trade. The rule depends on the mode below.
 
-The loop stops when the trade matrix stops changing, or after 50 iterations. At the end, use is set to supply, and exports are cut if supply would otherwise be negative:
+The loop stops when the trade matrix stops changing, or after 50 iterations. Because each pass takes only `cfrac` of a shortage out of domestic use, that rule can stop while much of the shortage is still unresolved. `sim_cascade_PTA(..., shortage_tol = 1)` instead runs until no country's shortage is at or above 1 unit. The published default (`shortage_tol = NULL`) is unchanged, and the annual flood runner uses the 1 t rule with up to 5000 passes. At the end, use is set to supply, and exports are cut if supply would otherwise be negative:
 
 ```
 C_i = max(S_i, 0)

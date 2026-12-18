@@ -49,7 +49,11 @@ rules <- list(
 )
 split_tol <- 1
 split_kmax <- 5000L
-pta_kmax <- 50L
+# Modified PTA absorbs only cfrac of each shortage per pass, so it needs many
+# passes. It now stops on the same 1 t residual-shortage rule as the split,
+# not when trade stops changing, which left most of the loss to the final
+# closer. 5000 passes is far more than any flood crop-year needs.
+pta_kmax <- 5000L
 pta_cfrac <- 0.01
 
 provenance <- function(args) {
@@ -278,7 +282,8 @@ run_one <- function(net, dP, alpha, kind) {
         } else {
             sim_cascade_PTA(
                 net, dP, rfrac = alpha, cfrac = pta_cfrac, kmax = pta_kmax,
-                verbose = FALSE, freeze_empty_reserves = FALSE
+                verbose = FALSE, freeze_empty_reserves = FALSE,
+                shortage_tol = split_tol
             )
         },
         warning = function(w) {

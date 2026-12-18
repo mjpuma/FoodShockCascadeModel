@@ -12,6 +12,7 @@ are guarded by require(), so the script stops instead of printing a sentence
 the data no longer supports.
 """
 
+import os
 from pathlib import Path
 
 import geopandas as gpd
@@ -25,7 +26,8 @@ from matplotlib.colors import PowerNorm
 from matplotlib.lines import Line2D
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "outputs" / "flood_shocks"
+# FSC_REPORT_DIR points at one run folder written by run_flood_shocks.R.
+OUT = Path(os.environ["FSC_REPORT_DIR"]).resolve() if os.environ.get("FSC_REPORT_DIR") else ROOT / "outputs" / "flood_shocks"
 FIG = OUT / "figures"
 ANNUAL = ROOT / "outputs" / "export_for_partners" / "annual_networks_2002_2024"
 CROPS = ["rice_milled", "wheat", "maize"]
@@ -746,7 +748,7 @@ def make_figures(world, summary, countries, edges, shocks, f):
     ax.set_xlabel("Year")
     ax.set_title("Share of the use decline that stays in the flooded countries, no stocks")
     ax.legend(frameon=False, fontsize=7, ncol=2)
-    fig.text(0.01, 0.01, f"Horizontal line at {100 * HOME_FLOOR:.0f}%. Modified PTA hit the 50-iteration cap in {f['pta0_cap']} of {f['pta0_n']} crop-years, so its shares are approximate.", fontsize=7, color="#444444")
+    fig.text(0.01, 0.01, f"Horizontal line at {100 * HOME_FLOOR:.0f}%. " + (f"Modified PTA hit its iteration cap in {f['pta0_cap']} of {f['pta0_n']} crop-years, so its shares are approximate." if f['pta0_cap'] else f"Modified PTA ran to a residual shortage under 1 t in all {f['pta0_n']} crop-years."), fontsize=7, color="#444444")
     fig.tight_layout(rect=(0, 0.05, 1, 1))
     fig.savefig(path, dpi=160)
     plt.close(fig)
@@ -865,7 +867,6 @@ def write_markdown(f, cases, pta_case, names):
     require(min(f["draw_home"]) > 0.9, "the draw is in flooded countries")
     require(min(f["pta_home"]) < 0.5, "modified PTA moves most of the decline out")
     require(set(f["low_years"].crop) == {"wheat"}, "only wheat falls below the home floor")
-    require(f["pta0_cap"] == f["pta0_n"] - 1, "one modified PTA run converged")
 
     s_low = f["low_years"]
     w = f["wheat_year"]
@@ -888,7 +889,7 @@ def write_markdown(f, cases, pta_case, names):
     para("Production shock. The simulator receives a negative change in production for each flooded country. If the loss is larger than production, it is clamped so production cannot go below zero. The shortage is network use minus the new supply.")
     para("Alpha. Alpha sets how much of the reported beginning stock may be drawn. At 0 no stock may be drawn. At 1 the whole reported beginning stock may be drawn. This experiment uses only those two values.")
     para("Published PTA. PTA is the proportional trade allocation of the published model. On each pass a country first draws what stock it may, then takes 1 percent of the remaining shortage out of domestic use. The rest is passed through existing trade links: the country cuts its exports and asks for more from the countries it already imports from, in proportion to those flows. In the published code an exporter with no usable stock is frozen and cannot ship more. At alpha 0 every country has no usable stock, so every exporter is frozen and trade only shrinks. When the loop stops, use is reset to supply, floored at zero. This experiment does not use the published default.")
-    para(f"Modified PTA. The same update with the empty-reserve freeze turned off, so exporters can increase shipments on links that already exist. An explicit export ban would stay closed. This run has no ban. Because only 1 percent of the shortage comes out of domestic use on each pass, this is the sensitivity in which domestic use is defended and trade carries the loss. With no stocks, {f['pta0_cap']} of {f['pta0_n']} crop-years hit the 50-iteration cap, so partner rankings from those runs are approximate.")
+    para(f"Modified PTA. The same update with the empty-reserve freeze turned off, so exporters can increase shipments on links that already exist. An explicit export ban would stay closed. This run has no ban. Because only 1 percent of the shortage comes out of domestic use on each pass, this is the sensitivity in which domestic use is defended and trade carries the loss. " + (f"With no stocks, {f['pta0_cap']} of {f['pta0_n']} crop-years hit the iteration cap, so partner rankings from those runs are approximate." if f['pta0_cap'] else f"Each run continues until no country has a shortage of 1 t or more, the same stopping rule as the split. With no stocks this took up to {f['pta0_iter_cap']} passes, and all {f['pta0_n']} crop-years converged."))
     para("Stock-then-split. Draw stocks first. Split any remaining shortage of at least 1 tonne between an export cut and a domestic-use cut, in proportion to that country's current exports and domestic use. A country whose exports are 20 percent of its exports plus domestic use takes 20 percent of its shortage as an export cut. The export cut is taken pro rata from links that already exist, so the importers on those links now have a shortage of their own. Repeat until every shortage is under 1 tonne. This is the primary rule here. It is not the published default, and it does not open new links or raise any shipment.")
     para("Why two rules can give the same world loss and a different map. Every tonne one country exports is a tonne another imports, so trade cancels in the world sum. World use therefore falls by the harvest loss minus the stock draw, whatever the trade rule. What the rule changes is which countries absorb that fall. The location of the loss is the result that differs between the rules.")
     table(
@@ -1017,7 +1018,7 @@ def write_markdown(f, cases, pta_case, names):
     add("")
     para(f"Under modified PTA at alpha 0 the home share is {by_crop(f['pta_home'], pct)}, against {by_crop(f['home0'], pct)} under stock-then-split. The world use decline net of gains is the same as the harvest loss ({by_crop(f['pta_net'], mt)}), because trade cancels in the world sum. "
          f"The sum of country declines is larger: {by_crop(f['pta_gross'], mt)}. That gross sum exceeds the harvest loss because some countries gain use while others lose more. It is not the world availability loss.")
-    para(f"This is the sensitivity in which domestic use is defended. It is not a second estimate of the same behavior. {f['pta0_cap']} of its {f['pta0_n']} no-stock crop-years stopped at the 50-iteration cap, so which partner loses most is approximate. Section 7 checks whether the disagreement is the rule or the cap.")
+    para(f"This is the sensitivity in which domestic use is defended. It is not a second estimate of the same behavior. " + (f"{f['pta0_cap']} of its {f['pta0_n']} no-stock crop-years stopped at the iteration cap, so which partner loses most is approximate. Section 7 checks whether the disagreement is the rule or the cap." if f['pta0_cap'] else f"All {f['pta0_n']} no-stock crop-years converged, so the difference from the split is the rule, not an unfinished run."))
     for crop in CROPS:
         figure(f"fig05_use_decline_{crop}.png", f"{CROP_LABEL[crop]} use decline by rule",
                f"{CROP_LABEL[crop]}, no stocks. Stock-then-split keeps {pct(f['home0'][crop])} of the decline in the flooded countries; modified PTA keeps {pct(f['pta_home'][crop])} and spreads the rest. Both panels share one scale.")
@@ -1167,7 +1168,9 @@ def write_markdown(f, cases, pta_case, names):
          f"This run uses unshifted USDA beginning stocks with blanks as zero. If a cascade uses the previous market year's ending stocks and those are smaller in the flooded countries, the drawn share falls and the remaining decline rises. {pct(f['short_share'])} of the harvest loss is already in country-years whose beginning stock is smaller than the loss, so that is where a smaller stock would bite first. "
          f"Blank stocks carry {pct(f['missing_share'])} of the loss; filling them would raise the drawn share."),
         ("Iteration cap on modified PTA.",
-         f"{f['pta0_cap']} of {f['pta0_n']} no-stock crop-years stopped at 50 iterations. World totals do not depend on the cap, because trade cancels. If the runs were continued, partner rankings and home shares could move; the one converged run is in Section 7."),
+         f"{f['pta0_cap']} of {f['pta0_n']} no-stock crop-years stopped at the iteration cap. World totals do not depend on the cap, because trade cancels. If the runs were continued, partner rankings and home shares could move; the converged runs are in Section 7."
+         if f['pta0_cap'] else
+         f"None. Modified PTA now stops when no country's shortage is 1 t or more, not when trade stops changing. The old rule stopped while most of the shortage was still unresolved and left it to the final closing step. All {f['pta0_n']} no-stock crop-years converge, in at most {f['pta0_iter_cap']} passes."),
         ("Network use versus USDA domestic use in stock-to-use.",
          f"{f['stu_gap_n']} of {f['stu_both_n']:,} flooded country-years differ by more than 0.20 between the two ratios. If USDA use were the denominator, some country-years would change bin, but the uncovered tonnes are set by stocks and losses, not by the ratio, so the coverage result would not change."),
         ("Flooded countries that are also importers.",
@@ -1198,7 +1201,9 @@ def write_markdown(f, cases, pta_case, names):
          + ("They match closely. Verdict: the home share is mostly the split arithmetic applied to countries that use most of what they grow. It is a finding about the trade position of the flooded countries under this rule, not about floods. The share abroad sits a little below the export share because part of each export cut lands in another flooded country." if match else "They do not match. Verdict: the home share carries information beyond the split arithmetic."))
 
     conv = f["pta_converged_rows"]
-    if len(conv):
+    if not f["pta_capped_rows"].shape[0]:
+        para(f"Attack 4. Does modified PTA disagree because the rule differs or because its runs did not finish? Test: run every no-stock crop-year until no country's shortage is 1 t or more. Result: all {f['pta0_n']} converged, and the modified PTA home share is {by_crop(f['pta_home'], pct)} against {by_crop(f['home0'], pct)} for the split. Verdict: the gap between the rules is the rule.")
+    elif len(conv):
         r = conv.iloc[0]
         capped = f["pta_capped_rows"]
         cw = capped[capped.crop == r.crop]
@@ -1261,7 +1266,7 @@ def write_markdown(f, cases, pta_case, names):
         f"Report impacts for low stock-to-use importers, not only for the flooded countries. With no stocks, partners with stock-to-use under 0.05 take {pct(f['partner_lowstu_share'])} of the partner use decline. With stocks open, partners lose {kt(f['partner_loss_alpha1'])} in all, so this matters only once stocks are exhausted.",
         "Agree one stock definition before comparing with any other cascade, and test intermediate usable-stock shares (alpha 0.25 and 0.5) on it. This run uses unshifted beginning stocks with blanks as zero and only alpha 0 and 1.",
         "Use \"mostly stays at home\" as the lead only for the case with beginning stocks open, and for milled rice and maize with no stocks. Do not use it as the lead for wheat with no stocks.",
-        "Decide whether the modified PTA sensitivity should be rerun with a higher iteration cap before any partner ranking from it is quoted. Do not raise the cap inside published `main.R`.",
+        *([] if not f['pta0_cap'] else ["Decide whether the modified PTA sensitivity should be rerun with a higher iteration cap before any partner ranking from it is quoted. Do not raise the cap inside published `main.R`."]),
         "Keep access outside the model. Price responses stay an empirical check, from producer prices, food CPI, and the World Bank pink sheet, until a separate price step is designed. This report does not add one.",
         f"Soybean is in the network package but not in this run; the table used here covers {joined(CROP_LOWER[c] for c in CROPS if c in f['table_crops'])}. Add soybean only when the table carries it.",
     ]
