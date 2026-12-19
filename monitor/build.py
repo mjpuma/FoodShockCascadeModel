@@ -21,7 +21,8 @@ with (root/'results.csv').open() as file:
         d['missing'] += status=='missing_psd_row'
         d['allocated'] += status=='eu_apportioned'
         d['countries'].append([r['country'],round(float(r['loss'])),round(float(r['direct'])),
-                               round(float(r['use'])),round(float(r['stock_mt'])),status])
+                               round(float(r['use'])),round(float(r['stock_mt'])),status,r['iso'],
+                               100*float(r['loss'])/float(r['use']) if float(r['use'])>=1 else None])
 for crop,n in [('wheat',17),('rice_milled',14)]:
     for year in sorted(set(range(2002,end+1))|{latest}):
         for a in (0,50,100):
@@ -34,6 +35,13 @@ for crop,n in [('wheat',17),('rice_milled',14)]:
             if year in (latest,end) and a==50: print(crop,year,d['loss'],d['blocked'],d['exports'])
 (root/'sources.json').write_text(json.dumps(info,indent=2))
 (root/'data.js').write_text('const meta='+json.dumps(info)+';const data='+json.dumps(data,separators=(',',':'),allow_nan=False)+';')
-for name in ('index.html','app.js'):
+import re
+shapes = Path('monitor/world.svg').read_text()
+ids = set(re.findall(r'data-id="([A-Z]+)"', shapes))
+for d in data.values():
+    assert {r[6] for r in d['countries']} - ids == {'ANT'}
+html = Path('monitor/index.html').read_text().replace('<!-- boundaries -->', shapes)
+(root/'index.html').write_text(html)
+for name in ('style.css','app.js'):
     shutil.copy(Path('monitor')/name,root/name)
 (root/'.nojekyll').touch()
