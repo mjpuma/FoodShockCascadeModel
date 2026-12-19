@@ -61,7 +61,7 @@ function render(){
   text('denom','of '+d.countries.filter(r=>r[7]!=null).length+' countries')
   const other=data[(wheat?'rice_milled':'wheat')+'-'+year+'-'+$('alpha').value]
   text('insight','With the same stock assumption, the '+(wheat?'rice':'wheat')+' ban cuts domestic use by at least 10% in '+other.countries.filter(r=>r[7]>=10).length+' countries.')
-  text('measure',change?'Change in loss (pp)':'Domestic use lost')
+  text('measure',change?`Change in vulnerability: ${year} vs. ${ref} (pp)`:'Domestic use lost')
   text('note',(change?'Orange means greater loss. Teal means less. pp = percentage points. ':'')+
        'Loss is measured against each country’s usual '+(wheat?'wheat':'rice')+' use, including nonfood uses. Mt = million tonnes. Modeled stress test · FAOSTAT and USDA FAS.')
   text('bans','Export bans apply to '+d.bans.join(', ')+'.')

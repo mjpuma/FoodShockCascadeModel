@@ -24,7 +24,7 @@
 <div class="layout">
 <section class="card atlas">
 <div class="flex toolbar"><h2 id="measure">Domestic use lost</h2><div class="tabs flex"><button id="level">Loss %</button><button id="change">Change</button></div>
-<label id="refLabel" hidden>Since <select id="ref"></select></label></div>
+<label id="refLabel" hidden>Reference year <select id="ref"></select></label></div>
 <div id="canvas">
 <svg id="map" viewBox="0 0 1000 462" role="img" aria-label="World map of simulated crop losses. Choose any country using the country menu for equivalent figures."><g id="land"><!-- boundaries --></g></svg>
 <div class="zoom"><button aria-label="Zoom in" id="plus">+</button><button aria-label="Zoom out" id="minus">−</button><button aria-label="Reset map" id="reset">⟲</button></div>
@@ -45,7 +45,7 @@
 <p id="note"></p>
 <details id="methods"><summary>Methods, data quality & downloads</summary>
 <div class="columns"><div><h2>What does the map measure?</h2>
-<p>Each year we simulate a one-year halt to all exports by the countries in one of the two <a href="https://doi.org/10.1088/1748-9326/10/2/024007">Puma et al. (2015)</a> scenarios. Production stays fixed. The map divides the decline in domestic crop use by baseline domestic use. Small baselines can produce large percentages. Change is the selected percentage minus the reference percentage.</p>
+<p>Each year we simulate a one-year halt to all exports by the countries in one of the two <a href="https://doi.org/10.1088/1748-9326/10/2/024007">Puma et al. (2015)</a> scenarios. Production stays fixed. The map divides the decline in domestic crop use by baseline domestic use. Small baselines can produce large percentages. Change is the selected percentage minus the reference-year percentage, in percentage points. The reference year affects the Change map, country comparison and ranking; the annual country history always shows absolute loss percentages.</p>
 <p id="bans"></p>
 <p>Trade blocked is the fraction of baseline exports withheld across the panel. Withheld grain enters stocks. The usable fraction applies to stocks including that grain. The modified proportional trade allocation model draws down stocks, absorbs 1% of remaining shortages through domestic use cuts per iteration and adjusts existing trade flows. These simulations do not estimate hunger or price changes.</p></div>
 <div><h2>Coverage and limitations</h2><p id="coverage"></p>
