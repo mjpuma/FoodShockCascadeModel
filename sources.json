@@ -1,0 +1,20 @@
+{
+  "checked": "2026-12-19",
+  "trade": {
+    "url": "https://bulks-faostat.fao.org/production/Trade_DetailedTradeMatrix_E_All_Data_(Normalized).zip",
+    "modified": "2025-12-23",
+    "sha256": "75b7ff8de04e7ae01f4b68150353cc0961fcbd5b0497c5f81338844345e348ec"
+  },
+  "production": {
+    "url": "https://bulks-faostat.fao.org/production/Production_Crops_Livestock_E_All_Data_(Normalized).zip",
+    "modified": "2025-12-31",
+    "sha256": "c5835418c18f9322e7decbd6800f93a216eaae3cdfa31acb08f0518c0c6d6853"
+  },
+  "stocks": {
+    "url": "https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip",
+    "modified": "2026-12-10",
+    "sha256": "cf7d44ea59f618f3175456e4be22c4255c682095cd65ef380055b667a7dab500"
+  },
+  "end": 2024,
+  "latest": 2026
+}
