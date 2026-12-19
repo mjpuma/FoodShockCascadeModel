@@ -1,34 +1,55 @@
-<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Global food vulnerability monitor · Food Shock Cascade</title>
-<style>
-*{box-sizing:border-box}body{margin:auto;padding:0 5% 60px;max-width:1160px;background:#faf8f1;color:#173a34;font:16px/1.52 system-ui}header,nav,.stats,.axis{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid;padding:24px 0;font-weight:700}small,header{font-size:12px;letter-spacing:1.4px;text-transform:uppercase}h1,h2,strong{font:normal clamp(40px,6vw,78px)/1.08 Georgia;margin:42px 0 16px;letter-spacing:-.035em}h2{font-size:32px}p{max-width:78ch}a{color:#14695b;text-underline-offset:4px}nav{margin-top:32px;background:#163d37;color:white;padding:18px}select,input{font:inherit;padding:7px;border:1px solid #adbdb4;background:white;color:#163d37;border-radius:4px}select{margin-left:5px}strong{display:block;font-size:42px;margin:5px 0}.stats{padding:22px 0;border-bottom:1px solid #b6c5bc}.stats div{flex:1;min-width:195px}.loss{color:#ab441d}.chart{display:flex;height:216px;align-items:end;gap:0;background:repeating-linear-gradient(to top,#d8dfd7 0 1px,transparent 1px 25%)}button{position:relative;height:100%;flex:1;border:0;background:none;cursor:pointer;padding:0}button:hover,button[aria-pressed=true]{background:#dfdfce}i{position:absolute;bottom:0;left:14%;width:72%;background:#448577}i+i{background:#c85427;left:33%;width:34%}.axis,footer,details{font-size:14px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:9px 3px;text-align:right;border-bottom:1px solid #d7ded4}td:first-child,th:first-child{text-align:left}details,footer{margin-top:25px;border-top:1px solid;padding-top:16px}summary{cursor:pointer;font-weight:bold}input{width:100%;margin-bottom:10px}footer a{display:inline-block;margin:6px 16px 0 0}@media(max-width:600px){table{font-size:13px}strong{font-size:32px}.stats div{min-width:135px}nav label{display:flex;justify-content:space-between;width:100%;align-items:center}}
-h1{font-size:clamp(38px,5.5vw,66px)}.feed{border-left:4px solid #448577;padding:12px 18px;background:#e7eee6;margin:20px 0}.feed p{margin:4px 0}.feed span{font-size:14px}#compare{padding:14px 0;border-bottom:1px solid #b6c5bc}#count{font-size:14px}#coverage{font-size:14px}#year{max-width:60vw}button[aria-pressed=true]{box-shadow:inset 0 0 0 2px #173a34}@media(max-width:600px){td,th{font-size:11px;overflow-wrap:anywhere}table{table-layout:fixed}th:first-child{width:26%}}
-</style>
-<header>Food Shock Cascade <a href="#methods">Methods &amp; data ↓</a></header>
-<h1>Global food vulnerability monitor</h1>
-<p>How much wheat and rice would countries lose if major suppliers stopped exporting? Track the two shocks from <a href="https://doi.org/10.1088/1748-9326/10/2/024007">Puma et al. (2015)</a> across 195 countries.</p>
-<div class=feed id=feed></div>
-<nav>
-<label>Export ban <select id=crop><option value=wheat>European wheat</option><option value=rice_milled>Asian rice</option></select></label>
-<label>Period <select id=year></select></label>
-<label>Usable stocks <select id=alpha><option>50%</option><option>0%</option><option>100%</option></select></label>
-</nav>
-<div id=results aria-live=polite></div>
-<p id=compare></p><p id=coverage></p><details><summary id=event></summary><p id=list></p></details>
-<h2>Year-matched history</h2>
-<p><b style="color:#307367">■ Exports blocked directly</b> &nbsp; <b class=loss>■ Domestic use lost after the cascade</b><br>Million tonnes per year. Select a bar to inspect that year. Each bar uses stocks from its own year.</p>
-<div id=scale></div><div class=chart id=bars></div><div class=axis><span>2002</span><span>2007</span><span>2013</span><span>2019</span><span id=end></span></div>
-<h2 id=ranking></h2>
-<p>Direct losses count imports from banned exporters. Domestic use also reflects stock draws and changes in trade. The percentage uses each country’s baseline domestic use of this crop. Volumes are in tonnes. An asterisk marks EU allocations. Missing stocks count as zero in the simulation.</p>
-<input type=search id=filter placeholder="Find a country" aria-label="Find a country">
-<table><thead><tr><th>Country</th><th>Opening stocks</th><th>Imports lost directly</th><th>Use lost</th><th>Use lost (%)</th></tr></thead><tbody id=rows></tbody></table>
-<p id=count></p>
-<footer id=methods><h2>How to read these results</h2>
-<p>The 2015 paper compared fixed trade links with a global pool allocated by GDP. Here each scenario stops all exports from the listed countries, leaves production unchanged and runs the current modified proportional trade allocation model. Blocked grain enters stocks. The selected fraction applies to stocks including that grain. Countries draw stocks, absorb 1% of remaining shortages through domestic use cuts per step and adjust trade along existing links. Bans stay in force. The model can further trim exports to keep domestic use nonnegative. Published runs must converge with country balance residuals at most one tonne. Each year starts independently.</p>
-<p>Use lost sums positive declines across countries. Domestic use includes nonfood uses and cannot measure hunger or dietary intake. The scenarios are counterfactuals. They do not estimate historical harvest losses or reproduce the paper’s numbers.</p>
-<p>FAOSTAT production and export quantities and USDA FAS Production, Supply and Distribution (PSD) beginning stocks use bilateral flows adjusted for re-exports at five hubs in wheat or milled rice equivalents. Their conversion factors have not completed the project’s review. Missing stocks count as zero. Where exports exceed production plus imports, we proportionally reduce outgoing flows and repeat until the baseline balances. This preprocessing changes exposure.</p>
-<p id=adjust></p>
-<p>USDA beginning stocks include private and public inventories. Market years vary by country and estimates can change. For each year, the EU total is distributed by crop production share, excluding the UK when separately reported. Countries outside the model panel are omitted. Current releases can revise the historical series.</p>
-<p id=sources></p>
-<a href="results.csv" download>All results (CSV)</a><a href="sources.json">Source dates &amp; hashes</a><a href="https://github.com/mjpuma/FoodShockCascadeModel/tree/master/monitor">Code &amp; methods</a><a href="https://github.com/mjpuma/FoodShockCascadeModel/actions/workflows/monitor.yml">Refresh log</a><a href="https://github.com/mjpuma/FoodShockCascadeModel/tree/master/erl2015/scenarios">Ban lists</a></footer>
-<script src=data.js></script><script src=app.js></script></html>
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Global Food Vulnerability Monitor</title>
+<meta name="description" content="Compare how wheat and rice export bans affect domestic crop use across 195 countries.">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header><div class="wrap flex">
+<svg width="30" height="34" viewBox="0 0 32 36" aria-hidden="true" fill="#ffc464"><path d="M16 0Q7 9 16 15Q25 9 16 0M3 8Q4 20 15 21Q15 11 3 8M29 8Q28 20 17 21Q17 11 29 8M3 18Q4 30 15 31Q15 21 3 18M29 18Q28 30 17 31Q17 21 29 18M15 30h2v6h-2z"/></svg>
+<b>Global Food Vulnerability Monitor</b><span class="grow"></span><span id="date"></span>
+<a href="#methods" id="learn">Methods</a><button id="share">Copy link ↗</button>
+</div></header>
+<main class="wrap">
+<div class="controls flex">
+<div class="tabs flex"><button id="rice">Asian rice ban</button><button id="wheat">European wheat ban</button></div>
+<span class="grow"></span>
+<label>Usable stocks <select id="alpha"><option value="0">0%</option><option value="50" selected>50%</option><option value="100">100%</option></select></label>
+<label>Scenario year <select id="year"></select></label>
+</div>
+<div class="headline"><div><h1 id="headline"></h1><p id="basis"></p></div>
+<div class="metrics"><div><strong id="blocked"></strong>trade blocked</div><div><strong id="loss"></strong>use lost</div><div><strong id="count"></strong><span id="denom"></span> losing ≥10%</div></div></div>
+<div class="layout">
+<section class="card atlas">
+<div class="flex toolbar"><h2 id="measure">Domestic use lost</h2><div class="tabs flex"><button id="level">Loss %</button><button id="change">Change</button></div>
+<label id="refLabel" hidden>Since <select id="ref"></select></label></div>
+<div id="canvas">
+<svg id="map" viewBox="0 0 1000 462" role="img" aria-label="World map of simulated crop losses. Choose any country using the country menu for equivalent figures."><g id="land"><!-- boundaries --></g></svg>
+<div class="zoom"><button aria-label="Zoom in" id="plus">+</button><button aria-label="Zoom out" id="minus">−</button><button aria-label="Reset map" id="reset">⟲</button></div>
+</div>
+<div id="legend"></div>
+<div class="time"><div class="flex"><b>Annual history</b><span id="period"></span><span class="grow"></span><button id="latest">Latest stocks ↗</button></div>
+<input type="range" min="2002" id="slider" aria-label="Annual network and stocks year">
+<div class="ticks" id="ticks"></div></div>
+</section>
+<aside class="card">
+<div class="flex"><label for="country">Country profile</label><select id="country"></select></div>
+<div class="profile"><strong id="score"></strong><span id="detail"></span></div>
+<div id="stock"></div>
+<svg id="trend" viewBox="0 0 300 69" role="img"></svg>
+<div class="flex captions"><span>2002</span><span id="peak"></span><span id="end"></span></div>
+<h2 id="rankTitle"></h2><div id="ranking"></div><p id="insight"></p>
+</aside></div>
+<p id="note"></p>
+<details id="methods"><summary>Methods, data quality & downloads</summary>
+<div class="columns"><div><h2>What does the map measure?</h2>
+<p>Each year we simulate a one-year halt to all exports by the countries in one of the two <a href="https://doi.org/10.1088/1748-9326/10/2/024007">Puma et al. (2015)</a> scenarios. Production stays fixed. The map divides the decline in domestic crop use by baseline domestic use. Small baselines can produce large percentages. Change is the selected percentage minus the reference percentage.</p>
+<p id="bans"></p>
+<p>Trade blocked is the fraction of baseline exports withheld across the panel. Withheld grain enters stocks. The usable fraction applies to stocks including that grain. The modified proportional trade allocation model draws down stocks, absorbs 1% of remaining shortages through domestic use cuts per iteration and adjusts existing trade flows. These simulations do not estimate hunger or price changes.</p></div>
+<div><h2>Coverage and limitations</h2><p id="coverage"></p>
+<p>FAOSTAT production and exports are expressed in grain or milled equivalents using legacy factors pending review. We adjust re-exports at five hubs and reduce exports exceeding available supply. The panel excludes some countries. USDA FAS PSD market years vary. EU stocks are allocated by production share, excluding the UK when separately reported. Missing stocks are treated as zero.</p>
+<p>Grey indicates no comparable value, including baseline use below one tonne. Small territories use dots. The historical Netherlands Antilles series is available in the menu. <a href="https://www.naturalearthdata.com/">Natural Earth</a> boundaries are illustrative.</p>
+<p id="sources"></p></div></div>
+<a href="results.csv" download>Country results (CSV)</a> · <a href="sources.json">Source manifest</a> · <a href="https://github.com/mjpuma/FoodShockCascadeModel/tree/master/monitor">Model code</a> · <a href="https://github.com/mjpuma/FoodShockCascadeModel/actions/workflows/monitor.yml">Refresh log</a>
+</details></main>
+<div id="tip" hidden></div><script src="data.js"></script><script src="app.js"></script></body></html>
