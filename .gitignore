@@ -16,3 +16,7 @@ outputs/flood_shocks/
 
 # erl2015: cached FAOSTAT extracts stay local. The original 2014-2015 MATLAB is tracked in erl2015/original/.
 erl2015/data/
+
+# Downloaded monitor snapshots and rendered Pages bundle
+/inputs/monitor/
+/site/
